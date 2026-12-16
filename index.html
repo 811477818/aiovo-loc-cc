@@ -847,6 +847,10 @@ if(document.readyState==='loading'){
   white-space:nowrap!important;border:0!important;
 }
 .pv-source-parent{min-width:0!important}
+#generate[data-pv-native-generate]:not([hidden]),#generate-button[data-pv-native-generate]:not([hidden]){
+  display:inline-flex!important;visibility:visible!important;pointer-events:auto!important;
+}
+#generate[data-pv-native-generate]:not([hidden]):not(:disabled),#generate-button[data-pv-native-generate]:not([hidden]):not(:disabled){opacity:1!important}
 .pv-panel{grid-column:1/-1;margin:.5rem 0 1.5rem;padding:1rem;border:1px solid var(--pv-line);border-radius:1.5rem;background:var(--pv-bg)}
 .pv-picker{container-type:inline-size}
 .pv-heading{display:flex;align-items:start;justify-content:space-between;gap:1rem;min-width:0;margin-bottom:.5rem}
@@ -980,15 +984,22 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
   const templateData=new WeakMap(),motionControllers=new Set(),pausedAnimations=new Set(),pausedMedia=new Set(),pausedSVG=new Set();
   const ripples=new Map(),objectURLs=new Set(),rafJobs=new Map(),canvasPatches=[];
   const session=globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
-  let dead=false,started=false,restoring=false,userPaused=false,paintPermit=0,rafSerial=0,pulseFrame=0;
+  let dead=false,started=false,restoring=false,userPaused=false,rafSerial=0,pulseFrame=0;
   let pauseStarted=null,suspendedTime=0,motionKey='',frame=0,poll=0,scanDirty=true;
   let adapter=window.solPreviewHost||{},unsubscribe=null,intersection=null,bodyObserver=null,stageObserver=null,stage=null,ui=null;
   let current=null,revision='',serial=0,lastFingerprint='',lastControlProbe='';
   let snapshot=null,bundle=null,publicImage=null,capturePromise=null,captureController=null,captureTimer=0,captureId=0,coverDirty=true;
   let publishController=null,publishId=0,shareBusy=false,copyBusy=false,fileShareFailed=false;
   let templateTransaction=null,templateSerial=0,templateObserved=null,templateObservedSource=null,librarySerial=0,librarySource=null,libraryItems=[];
-  const incoming=readEnvelope();let incomingApplied=false;
-  const originalHash=incoming&&typeof incoming.h==='string'?incoming.h:location.hash;
+  let templateUndo=null,templateWriteDepth=0;
+  const templateUndoButtons=new Map(),nativeGenerateState=new Map(),nativeGenerateClasses=new Map();
+  const hostShareWatches=new Map(),motionFunctions=new WeakSet(),knownRAFContexts=new WeakMap();
+  const motionCanvasContexts=new Map(),staticCanvases=new WeakSet(),canvasShadows=new Map();
+  const canvasCommands=[],deferredPaints=new Set();
+  let activeRAF=null,nativePaintAction=null,motionStageObserver=null;
+  let flushingPaint=false,replayingPaint=false,motionNoticeDepth=0;
+  let hostShare=null,observedHostURL='',hostShareSeen=false,hostShareWrite=false,hostGeneration=null,hostGenerationSerial=0;
+  const incoming=null;
   const iconPaths={
     check:['M5 12l4.5 5L19 7'],copy:['M9 8V4h11v12h-4','M4 8h11v12H4Z'],
     share:['M12 15V3M7 8l5-5 5 5','M5 13v7h14v-7'],link:['M9 15l6-6','M8 16l-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0','M16 8l1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0'],
@@ -1036,30 +1047,295 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
   function stageTitle(){return stage&&first(stageTitleSelectors,stage)}
   function stageMessage(){return stage&&first(stageMessageSelectors,stage)}
 
-  /* RAF 使用可暂停的时钟；暂停时内容操作仍可绘制一帧。 */
   function logicalTime(now){return now-suspendedTime-(pauseStarted==null?0:now-pauseStarted)}
-  function armRAF(job){if(!allowed()||job.ticket)return;job.ticket=nativeRAF(now=>{job.ticket=0;if(!allowed())return;rafJobs.delete(job.id);job.fn(logicalTime(now))})}
-  function gatedRAF(fn){if(typeof fn!=='function')throw new TypeError('requestAnimationFrame callback');const job={id:--rafSerial,fn,ticket:0};rafJobs.set(job.id,job);armRAF(job);return job.id}
-  function gatedCAF(id){const job=rafJobs.get(id);if(job){if(job.ticket)nativeCAF(job.ticket);rafJobs.delete(id)}else nativeCAF(id)}
-  window.requestAnimationFrame=gatedRAF;window.cancelAnimationFrame=gatedCAF;
-  function staticPaint(){
-    if(dead||allowed()||document.hidden||pulseFrame)return;
-    pulseFrame=nativeRAF(now=>{pulseFrame=0;if(dead||allowed()||document.hidden)return;const jobs=[...rafJobs.values()];paintPermit++;
-      try{for(const job of jobs){if(!rafJobs.has(job.id))continue;if(job.ticket)nativeCAF(job.ticket);rafJobs.delete(job.id);try{job.fn(logicalTime(now))}catch(error){setTimeout(()=>{throw error},0)}}}finally{paintPermit--}
+  function sameFrame(a,b){return a.fn===b.fn}
+  function motionJob(job){
+    return !!job&&job.action?.kind!=='qr'&&
+      ![...job.canvases].some(context=>qrCanvas(context.canvas))&&
+      (job.motion||motionFunctions.has(job.fn));
+  }
+  function qrCanvas(canvas){
+    if(!canvas)return false;
+    if(staticCanvases.has(canvas))return true;
+    const action=activeRAF?.action||nativePaintAction;
+    const qr=!!canvas.closest?.('[data-preview-qr],[data-qr-code],#qr,#qrcode,#qr-code,#qr-canvas,#qr-modal,#qr-panel,.qr,.qrcode,.qr-code')||
+      /(?:^|[-_\s])(?:qr|qrcode)(?:$|[-_\s])/i.test(String(canvas.id||'')+' '+String(canvas.className||''))||
+      action?.kind==='qr'&&!action.before.has(canvas)&&!motionCanvasContexts.has(canvas)&&!decorativeCanvas(canvas);
+    if(qr)staticCanvases.add(canvas);
+    return !!qr;
+  }
+  function decorativeCanvas(canvas){return /(?:particle|firework|confetti|snow|background|atmosphere|animation|(?:^|[-_\s])(?:fx|bg)(?:$|[-_\s]))/i.test(String(canvas.id||'')+' '+String(canvas.className||''))}
+  function motionCanvas(canvas){return !!canvas?.isConnected&&!owned(canvas)&&!qrCanvas(canvas)&&(motionCanvasContexts.has(canvas)||decorativeCanvas(canvas))}
+  function motionNotice(fn){motionNoticeDepth++;try{return fn()}finally{motionNoticeDepth--}}
+  function nativeUpdate(fn){return fn()}
+  function ignoreMotionWrite(canvas){
+    return !!canvas&&!owned(canvas)&&!qrCanvas(canvas)&&(motionNoticeDepth>0||!!activeRAF?.notice)&&!allowed();
+  }
+  function frozenCanvas(canvas){
+    return !replayingPaint&&!allowed()&&canvas instanceof HTMLCanvasElement&&!owned(canvas)&&
+      !qrCanvas(canvas)&&(canvas.isConnected||canvasShadows.has(canvas));
+  }
+  function markAnimation(job,contexts){
+    job.motion=true;motionFunctions.add(job.fn);
+    let known=knownRAFContexts.get(job.fn);if(!known){known=new Set();knownRAFContexts.set(job.fn,known)}
+    for(const context of contexts){
+      const canvas=context.canvas;if(!canvas?.isConnected||owned(canvas)||qrCanvas(canvas))continue;
+      known.add(context);job.canvases.add(context);
+      let set=motionCanvasContexts.get(canvas);if(!set){set=new Set();motionCanvasContexts.set(canvas,set)}set.add(context);
+    }
+    for(const child of rafJobs.values())if(child.parent===job.id&&sameFrame(job,child)){
+      child.motion=true;
+      for(const context of job.canvases)child.canvases.add(context);
+      if(!allowed()&&motionJob(child)&&child.ticket){nativeCAF(child.ticket);child.ticket=0}
+    }
+  }
+  function finishFrame(job){
+    motionStageObserver?.takeRecords();
+    const repeats=[...rafJobs.values()].some(child=>child.parent===job.id&&sameFrame(job,child));
+    // 只有实际自续排才推断为动效；单次功能绘制和舞台位置都不是证据。
+    if(repeats)markAnimation(job,job.drawn);
+    for(const child of rafJobs.values())if(child.parent===job.id)
+      for(const context of job.canvases)if(qrCanvas(context.canvas))child.canvases.add(context);
+    if(!allowed())for(const pending of rafJobs.values()){
+      if(motionJob(pending)){
+        if(pending.ticket){nativeCAF(pending.ticket);pending.ticket=0}
+      }else armRAF(pending);
+    }
+  }
+  function armRAF(job){
+    if(dead||(!allowed()&&motionJob(job))||job.ticket||rafJobs.get(job.id)!==job)return;
+    job.ticket=nativeRAF(now=>{
+      job.ticket=0;
+      if(dead){rafJobs.delete(job.id);return}
+      if((!allowed()&&motionJob(job))||rafJobs.get(job.id)!==job)return;
+      rafJobs.delete(job.id);
+      const previous=activeRAF;motionStageObserver?.takeRecords();activeRAF=job;
+      try{job.fn(motionJob(job)?logicalTime(now):now)}
+      finally{try{finishFrame(job)}finally{activeRAF=previous}}
     });
   }
-  function paintOnce(fn){paintPermit++;try{return fn()}finally{paintPermit--}}
+  function gatedRAF(fn){
+    if(typeof fn!=='function')throw new TypeError('requestAnimationFrame callback');
+    const parent=activeRAF,notice=motionNoticeDepth>0||!!parent?.notice;
+    if(parent&&sameFrame(parent,{fn}))markAnimation(parent,parent.drawn);
+    const motion=notice||motionFunctions.has(fn)||!!parent&&motionJob(parent)&&sameFrame(parent,{fn});
+    if(notice)motionFunctions.add(fn);
+    // 恢复通知与保留的动效任务共用同一待执行任务，防止恢复时启动第二条循环。
+    if(motion||motionNoticeDepth>0)for(const pending of rafJobs.values())if(pending.fn===fn){
+      if(motion)pending.motion=true;
+      pending.notice=pending.notice||notice;
+      if((parent?.action||nativePaintAction)?.kind==='qr')pending.action=parent?.action||nativePaintAction;
+      if(parent)for(const context of parent.canvases)pending.canvases.add(context);
+      armRAF(pending);return pending.id;
+    }
+    const job={id:--rafSerial,fn,ticket:0,parent:parent?.id??null,notice,
+      action:parent?.action||nativePaintAction,motion,drawn:new Set(),canvases:new Set(knownRAFContexts.get(fn)||[])};
+    if(parent)for(const context of parent.canvases)if(sameFrame(parent,job)||qrCanvas(context.canvas))job.canvases.add(context);
+    rafJobs.set(job.id,job);armRAF(job);return job.id;
+  }
+  function gatedCAF(id){const job=rafJobs.get(id);if(job){if(job.ticket)nativeCAF(job.ticket);rafJobs.delete(id)}else nativeCAF(id)}
+  window.requestAnimationFrame=gatedRAF;window.cancelAnimationFrame=gatedCAF;
+
+  function paintOnce(fn,signal){
+    check(signal);if(allowed())return fn();
+    const notice=motionNoticeDepth>0||!!activeRAF?.notice;
+    return new Promise((resolve,reject)=>{
+      const detach=()=>signal?.removeEventListener('abort',cancel);
+      const job={fn:()=>{check(signal);return notice?motionNotice(fn):fn()},
+        resolve:value=>{detach();resolve(value)},reject:error=>{detach();reject(error)}};
+      const cancel=()=>{if(deferredPaints.delete(job))job.reject(abortError())};
+      deferredPaints.add(job);signal?.addEventListener('abort',cancel,{once:true});
+      if(signal?.aborted)cancel();
+    });
+  }
+  function flushNativePaint(){
+    if(dead||!allowed()||flushingPaint)return;
+    flushingPaint=true;let consumed=0;
+    try{
+      replayingPaint=true;
+      try{
+        while(consumed<canvasCommands.length&&allowed()){
+          const command=canvasCommands[consumed++];
+          try{command()}catch(error){if(typeof globalThis.reportError==='function')globalThis.reportError(error)}
+        }
+      }finally{
+        replayingPaint=false;canvasCommands.splice(0,consumed);
+        if(!canvasCommands.length)canvasShadows.clear();
+      }
+      for(const job of [...deferredPaints]){
+        if(!allowed())break;
+        if(!deferredPaints.delete(job))continue;
+        try{job.resolve(job.fn())}catch(error){job.reject(error)}
+      }
+    }finally{flushingPaint=false}
+  }
+  function staticPaint(){
+    if(dead||!allowed())return;
+    flushNativePaint();
+    if(allowed())for(const job of rafJobs.values())armRAF(job);
+  }
+  function beginNativeAction(kind){
+    const action={kind,before:new Set(document.querySelectorAll('canvas'))};nativePaintAction=action;
+    // 来源信息仅作标记，绝不授予绘制权限；跨任务异步完成也必须经过同一冻结门。
+    queueMicrotask(()=>{if(nativePaintAction===action)nativePaintAction=null});
+    return action;
+  }
+  function canvasPaintAllowed(context){
+    const canvas=context.canvas;if(!canvas)return true;
+    if(qrCanvas(canvas)){
+      if(activeRAF){
+        let known=knownRAFContexts.get(activeRAF.fn);
+        if(!known){known=new Set();knownRAFContexts.set(activeRAF.fn,known)}
+        if(![...known].some(item=>item.canvas===canvas))known.add(context);
+        if(![...activeRAF.canvases].some(item=>item.canvas===canvas))activeRAF.canvases.add(context);
+      }
+      return true;
+    }
+    if(owned(canvas))return true;
+    if(activeRAF)activeRAF.drawn.add(context);
+    return !frozenCanvas(canvas);
+  }
+
+  // 暂停期间，QR 绘制立即执行；其余可见原画布的写操作只记账，不执行。
+  // 2D 副本承接其余画布的状态、测量与导出，恢复时按原顺序提交功能命令一次。
+  // 已识别的 QR 写入不进入暂停队列。
+  const canvasProto=HTMLCanvasElement.prototype;
+  const rawCanvasContext=Object.getOwnPropertyDescriptor(canvasProto,'getContext').value;
+  const raw2D=new Map();
+  if(window.CanvasRenderingContext2D)for(const key of Reflect.ownKeys(CanvasRenderingContext2D.prototype))raw2D.set(key,Object.getOwnPropertyDescriptor(CanvasRenderingContext2D.prototype,key));
+  function call2D(key,context,args=[]){return Reflect.apply(raw2D.get(key).value,context,args)}
+  function shadowCanvas(canvas,context){
+    let entry=canvasShadows.get(canvas);
+    if(!entry){
+      const copy=canvas.cloneNode(false);copy.setAttribute('data-pv-owned','');
+      entry={canvas:copy,context:null,copyState:true};canvasShadows.set(canvas,entry);
+    }
+    if(context&&window.CanvasRenderingContext2D&&context instanceof CanvasRenderingContext2D&&!entry.context){
+      let options;try{if(raw2D.get('getContextAttributes')?.value)options=call2D('getContextAttributes',context)}catch{}
+      const copy=Reflect.apply(rawCanvasContext,entry.canvas,['2d',options]);
+      if(!copy)throw new Error('canvas-shadow-context');
+      entry.context=copy;
+      if(entry.copyState){
+        try{call2D('drawImage',copy,[canvas,0,0])}catch{}
+        for(const descriptor of raw2D.values())if(descriptor.get&&descriptor.set)try{Reflect.apply(descriptor.set,copy,[Reflect.apply(descriptor.get,context,[])])}catch{}
+        if(raw2D.get('getLineDash')?.value)call2D('setLineDash',copy,[call2D('getLineDash',context)]);
+        if(raw2D.get('getTransform')?.value)call2D('setTransform',copy,[call2D('getTransform',context)]);
+      }
+      entry.copyState=false;
+    }
+    return entry;
+  }
+  function copyPaintArgs(args){
+    return args.map(value=>{
+      if(typeof ImageData==='function'&&value instanceof ImageData){
+        const pixels=new Uint8ClampedArray(value.data);
+        return new ImageData(pixels,value.width,value.height,{colorSpace:value.colorSpace});
+      }
+      if(typeof Path2D==='function'&&value instanceof Path2D)return new Path2D(value);
+      if(ArrayBuffer.isView(value)&&typeof value.slice==='function')return value.slice();
+      if(typeof DOMMatrix==='function'&&typeof value?.toFloat64Array==='function')return new DOMMatrix(value.toFloat64Array());
+      return value;
+    });
+  }
+  function shadowArgs(args){return args.map(value=>canvasShadows.get(value)?.canvas||value)}
+  function installCanvasPatch(proto,key,descriptor,installed){
+    if(!descriptor?.configurable)return;
+    try{Object.defineProperty(proto,key,installed);canvasPatches.push({proto,key,descriptor,installed})}catch{}
+  }
   const drawMethods={
-    CanvasRenderingContext2D:['clearRect','fillRect','strokeRect','fill','stroke','fillText','strokeText','drawImage','putImageData','drawFocusIfNeeded','reset'],
+    CanvasRenderingContext2D:['clearRect','fillRect','strokeRect','fill','stroke','fillText','strokeText','drawImage','putImageData','drawFocusIfNeeded','reset','beginPath','closePath','moveTo','lineTo','arc','arcTo','ellipse','rect','roundRect','bezierCurveTo','quadraticCurveTo','clip','save','restore','rotate','scale','translate','transform','setTransform','resetTransform','setLineDash'],
     WebGLRenderingContext:['clear','drawArrays','drawElements'],
     WebGL2RenderingContext:['clear','drawArrays','drawElements','drawArraysInstanced','drawElementsInstanced','drawRangeElements','blitFramebuffer']
   };
   for(const [name,methods] of Object.entries(drawMethods)){
     const proto=window[name]?.prototype;if(!proto)continue;
-    for(const key of methods){const descriptor=Object.getOwnPropertyDescriptor(proto,key);if(!descriptor||typeof descriptor.value!=='function'||!descriptor.configurable)continue;const original=descriptor.value;
-      const wrapped=function(...args){if(!allowed()&&!paintPermit&&this.canvas?.isConnected&&!owned(this.canvas))return;return Reflect.apply(original,this,args)};
-      try{Object.defineProperty(proto,key,{...descriptor,value:wrapped});canvasPatches.push({proto,key,descriptor,wrapped})}catch{}
+    for(const key of methods){
+      const descriptor=Object.getOwnPropertyDescriptor(proto,key);if(!descriptor||typeof descriptor.value!=='function')continue;
+      const original=descriptor.value;
+      const wrapped=function(...args){
+        if(ignoreMotionWrite(this.canvas))return;
+        if(canvasPaintAllowed(this))return Reflect.apply(original,this,args);
+        const saved=copyPaintArgs(args),copy=shadowCanvas(this.canvas,this).context;
+        const result=copy?Reflect.apply(original,copy,shadowArgs(saved)):undefined;
+        canvasCommands.push(()=>Reflect.apply(original,this,saved));return result;
+      };
+      installCanvasPatch(proto,key,descriptor,{...descriptor,value:wrapped});
     }
+  }
+  if(window.CanvasRenderingContext2D){
+    const proto=CanvasRenderingContext2D.prototype;
+    for(const [key,descriptor] of raw2D)if(descriptor.get&&descriptor.set){
+      const get=function(){
+        const entry=!replayingPaint&&!allowed()&&canvasShadows.get(this.canvas);
+        const copy=entry?shadowCanvas(this.canvas,this).context:null;
+        return Reflect.apply(descriptor.get,copy||this,[]);
+      };
+      const set=function(value){
+        if(ignoreMotionWrite(this.canvas))return;
+        if(canvasPaintAllowed(this))return Reflect.apply(descriptor.set,this,[value]);
+        const copy=shadowCanvas(this.canvas,this).context;
+        Reflect.apply(descriptor.set,copy,[value]);
+        const saved=Reflect.apply(descriptor.get,copy,[]);
+        canvasCommands.push(()=>Reflect.apply(descriptor.set,this,[saved]));
+      };
+      installCanvasPatch(proto,key,descriptor,{...descriptor,get,set});
+    }
+    for(const key of ['measureText','getImageData','getLineDash','getTransform','isPointInPath','isPointInStroke','createLinearGradient','createRadialGradient','createConicGradient','createPattern']){
+      const descriptor=raw2D.get(key);if(typeof descriptor?.value!=='function')continue;
+      const original=descriptor.value;
+      const wrapped=function(...args){
+        const copy=frozenCanvas(this.canvas)?shadowCanvas(this.canvas,this).context:null;
+        return Reflect.apply(original,copy||this,copy?shadowArgs(args):args);
+      };
+      installCanvasPatch(proto,key,descriptor,{...descriptor,value:wrapped});
+    }
+  }
+  for(const key of ['width','height']){
+    const descriptor=Object.getOwnPropertyDescriptor(canvasProto,key);if(!descriptor?.get||!descriptor.set)continue;
+    const get=function(){
+      const entry=!replayingPaint&&!allowed()&&canvasShadows.get(this);
+      return Reflect.apply(descriptor.get,entry?.canvas||this,[]);
+    };
+    const set=function(value){
+      if(ignoreMotionWrite(this))return;
+      if(qrCanvas(this))canvasPaintAllowed({canvas:this});
+      if(!frozenCanvas(this))return Reflect.apply(descriptor.set,this,[value]);
+      const entry=shadowCanvas(this);Reflect.apply(descriptor.set,entry.canvas,[value]);entry.copyState=false;
+      const saved=Reflect.apply(descriptor.get,entry.canvas,[]);
+      canvasCommands.push(()=>Reflect.apply(descriptor.set,this,[saved]));
+    };
+    installCanvasPatch(canvasProto,key,descriptor,{...descriptor,get,set});
+  }
+  for(const key of ['toDataURL','toBlob']){
+    const descriptor=Object.getOwnPropertyDescriptor(canvasProto,key);if(typeof descriptor?.value!=='function')continue;
+    const original=descriptor.value;
+    const wrapped=function(...args){
+      const entry=!replayingPaint&&!allowed()&&canvasShadows.get(this);
+      return Reflect.apply(original,entry?.context?entry.canvas:this,args);
+    };
+    installCanvasPatch(canvasProto,key,descriptor,{...descriptor,value:wrapped});
+  }
+  // QR 尺寸立即生效；其余冻结画布的尺寸修改随功能绘制一起延后。
+  function dimensionAttribute(key,args){
+    const ns=key.endsWith('NS');if(ns&&args[0]!=null&&args[0]!=='')return false;
+    const name=String(args[ns?1:0]).toLowerCase();return name==='width'||name==='height';
+  }
+  for(const key of ['setAttribute','removeAttribute','toggleAttribute','setAttributeNS','removeAttributeNS','getAttribute','hasAttribute','getAttributeNS','hasAttributeNS']){
+    const proto=Element.prototype,descriptor=Object.getOwnPropertyDescriptor(proto,key);if(typeof descriptor?.value!=='function')continue;
+    const original=descriptor.value,write=/^(?:set|remove|toggle)/.test(key);
+    const wrapped=function(...args){
+      if(!(this instanceof HTMLCanvasElement)||!dimensionAttribute(key,args))return Reflect.apply(original,this,args);
+      if(write&&ignoreMotionWrite(this))return key==='toggleAttribute'?this.hasAttribute(args[0]):undefined;
+      if(write&&qrCanvas(this))canvasPaintAllowed({canvas:this});
+      if(write&&frozenCanvas(this)){
+        const entry=shadowCanvas(this),saved=[...args];
+        const result=Reflect.apply(original,entry.canvas,saved);entry.copyState=false;
+        canvasCommands.push(()=>Reflect.apply(original,this,saved));return result;
+      }
+      const entry=!replayingPaint&&!allowed()&&canvasShadows.get(this);
+      return Reflect.apply(original,!write&&entry?entry.canvas:this,args);
+    };
+    installCanvasPatch(proto,key,descriptor,{...descriptor,value:wrapped});
   }
   const wrappedAnimate=originalAnimate&&function(...args){const a=Reflect.apply(originalAnimate,this,args);if(!allowed()&&a.playState==='running'){pausedAnimations.add(a);try{a.pause()}catch{}}return a};
   if(wrappedAnimate)try{Element.prototype.animate=wrappedAnimate}catch{}
@@ -1072,21 +1348,24 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     const key=JSON.stringify(state);if(key===motionKey)return;motionKey=key;const now=performance.now();
     if(state.paused){
       if(pauseStarted==null)pauseStarted=now;
-      for(const job of rafJobs.values())if(job.ticket){nativeCAF(job.ticket);job.ticket=0}
+      // 已识别的动效 RAF 暂停；QR 和首次功能 RAF 继续执行，非 QR 写入仍经过冻结门。
+      for(const job of rafJobs.values()){
+        if(motionJob(job)){
+          if(job.ticket){nativeCAF(job.ticket);job.ticket=0}
+        }else armRAF(job);
+      }
       for(const a of document.getAnimations?.()||[])if(a.playState==='running'){pausedAnimations.add(a);try{a.pause()}catch{}}
       freezeMedia();for(const b of [...ripples.keys()])clearRipple(b);
-    }else{
-      if(pauseStarted!=null){suspendedTime+=now-pauseStarted;pauseStarted=null}
-      for(const job of rafJobs.values())armRAF(job);
-    }
+    }else if(pauseStarted!=null){suspendedTime+=now-pauseStarted;pauseStarted=null}
     root.setAttribute('data-pv-motion',state.paused?'paused':'running');
     if(!state.paused){
       for(const a of pausedAnimations)if(a.playState==='paused')try{a.play()}catch{}pausedAnimations.clear();
       for(const n of pausedSVG)if(n.isConnected)try{n.unpauseAnimations()}catch{}pausedSVG.clear();
       for(const n of pausedMedia)if(n.isConnected&&n.paused)try{n.play()?.catch(()=>{})}catch{}pausedMedia.clear();
     }
-    paintOnce(()=>{try{adapter.setMotion?.(state)}catch{}for(const fn of motionControllers)try{fn(state)}catch{}document.dispatchEvent(new CustomEvent('preview-ui:motion',{detail:state}))});
-    for(const p of pickers.values())p.updatePause();if(state.paused)staticPaint();
+    motionNotice(()=>{try{adapter.setMotion?.(state)}catch{}for(const fn of motionControllers)try{fn(state)}catch{}document.dispatchEvent(new CustomEvent('preview-ui:motion',{detail:state}))});
+    for(const p of pickers.values())p.updatePause();
+    staticPaint();
   }
   function clearRipple(button){const x=ripples.get(button);if(!x)return;clearTimeout(x.timer);x.node.remove();ripples.delete(button)}
   function ripple(button,event){
@@ -1103,7 +1382,7 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     if(!descriptor)return ()=>{};const data='value' in descriptor;if(data&&!descriptor.writable||!data&&!descriptor.set)return ()=>{};
     let stored=descriptor.value;const get=data?function(){return stored}:function(){return descriptor.get?.call(this)};
     item={callbacks:new Set([callback]),restore:null};
-    const set=function(v){const before=get.call(this);if(data)stored=v;else descriptor.set.call(this,v);if(this===element&&!Object.is(before,get.call(this)))for(const fn of item.callbacks)fn()};
+    const set=function(v){const before=get.call(this);if(data)stored=v;else descriptor.set.call(this,v);if(this===element){const different=!Object.is(before,get.call(this));for(const fn of item.callbacks)if(different||fn.pvNotifySame)fn()}};
     try{Object.defineProperty(element,key,{configurable:true,enumerable:descriptor.enumerable,get,set})}catch{return ()=>{}}
     item.restore=()=>{if(Object.getOwnPropertyDescriptor(element,key)?.set===set){if(own)Object.defineProperty(element,key,data?{...own,value:stored}:own);else delete element[key]}map.delete(key)};
     map.set(key,item);return ()=>{item.callbacks.delete(callback);if(!item.callbacks.size)item.restore()};
@@ -1270,7 +1549,7 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     }
     activate(r,e){
       if(r.button.matches(':disabled')||this.source.matches(':disabled'))return;const before=selected(this.source);this.source.selectedIndex=r.option.index;ripple(r.button,e);this.sync();
-      if(this.kind==='template'){templateObserved=r.option;applyTemplate(this,r)}else if(before!==r.option||this.kind==='ritual')dispatchSelection(this.source);
+      if(this.kind==='template'){templateObservedSource=this.source;templateObserved=r.option;applyTemplate(this,r)}else if(before!==r.option||this.kind==='ritual')dispatchSelection(this.source);
       changedContent();
     }
     updatePause(){if(!this.pause)return;const stopped=userPaused||media.matches;attr(this.pause,'aria-pressed',stopped);attr(this.pause,'aria-label',media.matches?'已跟随系统减弱动态效果':userPaused?'恢复全站动效':'暂停全站动效');this.pause.disabled=media.matches;const name=stopped?'play':'pause';if(this.pause.dataset.icon!==name){this.pause.dataset.icon=name;this.pause.replaceChildren(icon(name))}}
@@ -1279,19 +1558,164 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
       if(!this.saved.managed)this.source.classList.remove('pv-managed-native');attr(this.source,'tabindex',this.saved.tabindex);attr(this.source,'aria-hidden',this.saved.aria);for(const [l,had] of this.labels)if(!had)l.classList.remove('pv-native-label');releaseParent(this.parent);
     }
   }
-  function dispatchSelection(source){source.dispatchEvent(new Event('input',{bubbles:true}));source.dispatchEvent(new Event('change',{bubbles:true}))}
+  function dispatchSelection(source){return nativeUpdate(()=>{source.dispatchEvent(new Event('input',{bubbles:true}));source.dispatchEvent(new Event('change',{bubbles:true}))})}
   function writeField(n,value){if(!n)return;if('value' in n)n.value=String(value);else n.textContent=String(value)}
-  function cancelTemplate(){const tx=templateTransaction;if(!tx)return;tx.controller.abort();clearTimeout(tx.timer);templateTransaction=null;attr(pickers.get('template-input')?.root,'aria-busy',null)}
+
+  function isGenerateButton(n){return !!n&&(n.id==='generate'||n.id==='generate-button')}
+  function syncNativeGenerate(){
+    if(dead||templateWriteDepth)return;
+    const editor=messageEditor(),body=fieldValue(editor);
+    for(const button of new Set([document.getElementById('generate'),document.getElementById('generate-button')])){
+      if(!(button instanceof HTMLButtonElement||button instanceof HTMLInputElement)||owned(button))continue;
+      if(button.parentElement?.closest('[hidden],[inert]'))continue;
+      let saved=nativeGenerateState.get(button);
+      if(!saved){saved={marker:button.getAttribute('data-pv-native-generate'),body:undefined,editor:undefined};nativeGenerateState.set(button,saved)}
+      attr(button,'data-pv-native-generate','');
+
+      const reveal=[button];
+      for(let p=button.parentElement;p;p=p.parentElement)if(p.classList.contains('pv-native-label'))reveal.push(p);
+      for(const n of reveal)for(const cls of ['pv-managed-native','pv-native-label','pv-sr']){
+        if(!n.classList.contains(cls))continue;
+        let removed=nativeGenerateClasses.get(n);if(!removed){removed=new Set();nativeGenerateClasses.set(n,removed)}
+        removed.add(cls);n.classList.remove(cls);
+      }
+
+      /* 不接管原站生成器，不转发 click，不触碰 #d、PIN、QR 或 PNG。
+         仅在正文发生变化时解除有效表单上的陈旧禁用；不轮询重启生成中按钮。 */
+      const busy=!!button.closest('[aria-busy="true"]')||button.dataset.busy==='true'||button.dataset.loading==='true'||
+        button.matches('.is-loading,.loading,[data-state="loading"]')||
+        /正在生成|生成中|generating|loading/i.test(button.textContent||button.value||'');
+      if(busy||saved.body===body&&saved.editor===editor)continue;
+      saved.body=body;saved.editor=editor;
+      const valid=!!editor&&body.trim().length>0&&!editor.matches(':disabled')&&
+        [...button.form?.elements||[]].every(n=>!n.willValidate||n.validity?.valid!==false);
+      if(valid&&!button.closest('fieldset[disabled]')){
+        if(button.disabled)button.disabled=false;
+        if(button.getAttribute('aria-disabled')==='true')attr(button,'aria-disabled',null);
+      }
+    }
+  }
+
+  function templateBodySnapshot(){
+    const node=messageEditor()||stageMessage();
+    return {node,value:fieldValue(node)};
+  }
+  function templateBodyMatches(saved){
+    const node=messageEditor()||stageMessage();
+    return !!(saved?.node&&saved.node.isConnected&&saved.node===node&&fieldValue(node)===saved.value);
+  }
+  function templateUndoReady(){
+    const undo=templateUndo;
+    return !dead&&!restoring&&!templateTransaction&&!!undo&&
+      undo.source===document.getElementById('template-input')&&selected(undo.source)===undo.option&&templateBodyMatches(undo.after);
+  }
+  function syncTemplateUndo(){
+    const button=document.getElementById('template-undo');if(!(button instanceof HTMLElement))return;
+    if(!templateUndoButtons.has(button))templateUndoButtons.set(button,{disabled:'disabled' in button?button.disabled:null,aria:button.getAttribute('aria-disabled')});
+    const enabled=templateUndoReady();
+    if('disabled' in button&&button.disabled!==!enabled)button.disabled=!enabled;
+    attr(button,'aria-disabled',enabled?'false':'true');
+  }
+  function cancelTemplate(){
+    const tx=templateTransaction;if(!tx)return;
+    tx.controller.abort();clearTimeout(tx.timer);templateTransaction=null;
+    attr(pickers.get('template-input')?.root,'aria-busy',null);
+  }
+  function clearTemplateHistory(){cancelTemplate();templateUndo=null;syncTemplateUndo()}
+  function templateFieldEdited(node){
+    if(dead||restoring||templateWriteDepth||!(node instanceof Node))return;
+    const bodies=[messageEditor(),templateTransaction?.before?.node,templateTransaction?.after?.node,templateUndo?.after?.node].filter(Boolean);
+    if(bodies.some(body=>body===node||body.contains(node)))clearTemplateHistory();
+  }
+  function reconcileTemplateHistory(){
+    if(restoring||templateWriteDepth)return;
+    const tx=templateTransaction,expected=tx&&(tx.committed?tx.after:tx.before);
+    if(tx&&!tx.committing&&expected?.node&&!templateBodyMatches(expected))cancelTemplate();
+    if(templateUndo&&!templateUndoReady())templateUndo=null;
+    syncTemplateUndo();
+  }
+  function restoreTemplateControls(){
+    templateUndo=null;
+    for(const [button,saved] of templateUndoButtons){
+      if(saved.disabled!==null)button.disabled=saved.disabled;
+      attr(button,'aria-disabled',saved.aria);
+    }
+    templateUndoButtons.clear();
+    for(const [button,saved] of nativeGenerateState)attr(button,'data-pv-native-generate',saved.marker);
+    nativeGenerateState.clear();
+    for(const [node,classes] of nativeGenerateClasses)for(const cls of classes)node.classList.add(cls);
+    nativeGenerateClasses.clear();
+  }
+
+  function undoTemplate(){
+    reconcileTemplateHistory();if(!templateUndoReady())return false;
+    const undo=templateUndo;
+    /* 先消耗记录，再写回及派发事件，避免重入或双击恢复两次。 */
+    templateUndo=null;cancelTemplate();
+    templateObservedSource=document.getElementById('template-input');templateObserved=selected(templateObservedSource);
+    syncTemplateUndo();templateWriteDepth++;
+    try{
+      nativeUpdate(()=>{
+        writeField(undo.after.node,undo.before);
+        const editor=messageEditor(),target=stageMessage();
+        if(target&&target!==editor&&(!editor||!target.contains(editor)))text(target,undo.before);
+        dispatchSelection(undo.after.node);
+      });
+    }finally{
+      templateWriteDepth--;
+      /* 原站 input/change 监听器即使同步调整了 picker，也不能触发轮询重应用。 */
+      templateObservedSource=document.getElementById('template-input');templateObserved=selected(templateObservedSource);
+      syncTemplateUndo();
+    }
+    changedContent();notifyRendered();flush();syncNativeGenerate();
+    status('已撤销文案，恢复到替换前的正文。');return true;
+  }
+
   function applyTemplate(picker,record){
-    cancelTemplate();const controller=new AbortController(),id=++templateSerial;
-    const tx={id,controller,option:record.option,committed:false,committing:false,finished:false,timer:0};templateTransaction=tx;attr(picker.root,'aria-busy','true');
-    const valid=()=>!dead&&!controller.signal.aborted&&templateTransaction===tx&&selected(picker.source)===record.option;
-    const fail=()=>{if(!valid())return;cancelTemplate();status('这份文案暂未应用，请重试。');schedule()};
-    const finish=()=>{if(!valid())return false;if(tx.committing){tx.finished=true;return true}if(!tx.committed){fail();return false}clearTimeout(tx.timer);templateTransaction=null;attr(picker.root,'aria-busy',null);changedContent();notifyRendered();status('文案已应用，可以继续编辑。');return true};
+    clearTemplateHistory();
+    const controller=new AbortController(),id=++templateSerial;
+    /* value 原样保存，空字符串同样是有效的撤销目标。 */
+    const tx={id,controller,source:picker.source,option:record.option,before:templateBodySnapshot(),after:null,committed:false,committing:false,finished:false,timer:0};
+    templateTransaction=tx;attr(picker.root,'aria-busy','true');syncTemplateUndo();
+    const valid=()=>{
+      if(dead||controller.signal.aborted||templateTransaction!==tx)return false;
+      if(picker.source!==document.getElementById('template-input')||selected(picker.source)!==record.option){cancelTemplate();syncTemplateUndo();return false}
+      const expected=tx.committed?tx.after:tx.before;
+      if(!tx.committing&&!templateWriteDepth&&expected?.node&&!templateBodyMatches(expected)){
+        clearTemplateHistory();return false;
+      }
+      return true;
+    };
+    const fail=()=>{
+      if(!valid())return;
+      cancelTemplate();templateUndo=null;syncTemplateUndo();
+      status('这份文案暂未应用，请重试。');schedule();
+    };
+    const finish=()=>{
+      if(!valid())return false;
+      if(tx.committing){tx.finished=true;return true}
+      if(!tx.committed){fail();return false}
+      clearTimeout(tx.timer);templateTransaction=null;attr(picker.root,'aria-busy',null);
+      templateUndo=tx.after?.node?{id:tx.id,source:picker.source,option:record.option,before:tx.before.value,after:tx.after}:null;
+      templateObservedSource=picker.source;templateObserved=selected(picker.source);
+      changedContent();notifyRendered();syncTemplateUndo();syncNativeGenerate();
+      status('文案已应用，可以继续编辑，也可以撤销。');return true;
+    };
     const commit=fn=>{
-      if(!valid()||tx.committed)return false;if(typeof fn!=='function')throw new TypeError('commit expects a synchronous function');
-      tx.committed=true;tx.committing=true;
-      try{const result=paintOnce(fn);if(result&&typeof result.then==='function')throw new TypeError('commit must be synchronous')}catch(error){tx.committing=false;fail();throw error}
+      if(!valid()||tx.committed)return false;
+      if(typeof fn!=='function')throw new TypeError('commit expects a synchronous function');
+      tx.committed=true;tx.committing=true;templateWriteDepth++;
+      try{
+        nativeUpdate(()=>{
+          const result=fn();
+          if(result&&typeof result.then==='function')throw new TypeError('commit must be synchronous');
+          const after=templateBodySnapshot();
+          if(after.node)dispatchSelection(after.node);
+          tx.after=templateBodySnapshot();
+        });
+      }catch(error){
+        tx.committing=false;fail();throw error;
+      }finally{templateWriteDepth--}
       tx.committing=false;if(tx.finished)finish();return true;
     };
     const request={id,requestId:id,source:picker.source,option:record.option,index:record.option.index,value:record.option.value,template:parts(record.option),signal:controller.signal,commit,resolve:finish,reject:fail};
@@ -1305,27 +1729,35 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     try{
       const p=parts(record.option),editor=messageEditor(),target=stageMessage();
       if(!p.hasBody||!editor&&!target)throw new Error('template-body-unavailable');
-      commit(()=>{
+      if(commit(()=>{
         if(editor)writeField(editor,p.body);
-        if(target&&target!==editor&&!target.contains(editor))text(target,p.body);
-        if(p.cardTitle!=null){const titleEditor=first(titleSelectors);if(titleEditor)writeField(titleEditor,p.cardTitle);text(stageTitle(),p.cardTitle)}
-        if(editor)editor.dispatchEvent(new Event('input',{bubbles:true}));
-      });finish();
+        if(target&&target!==editor&&(!editor||!target.contains(editor)))text(target,p.body);
+        if(p.cardTitle!=null){
+          const titleEditor=first(titleSelectors);
+          if(titleEditor){writeField(titleEditor,p.cardTitle);dispatchSelection(titleEditor)}
+          text(stageTitle(),p.cardTitle);
+        }
+      }))finish();
     }catch{fail()}
   }
   function applySelectedTemplate(force=false){
-    const p=pickers.get('template-input');if(!p||restoring)return;const option=selected(p.source);
-    if(!force&&templateObserved===option)return;templateObserved=option;const r=p.records.get(option);if(r&&!r.button.matches(':disabled'))applyTemplate(p,r);
+    const p=pickers.get('template-input');if(!p||restoring||templateWriteDepth)return;const option=selected(p.source);
+    if(!force&&templateObservedSource===p.source&&templateObserved===option)return;
+    templateObservedSource=p.source;templateObserved=option;
+    const r=p.records.get(option);if(r&&!r.button.matches(':disabled'))applyTemplate(p,r);
   }
   function isTemplateApplyButton(n){
-    if(!n||owned(n))return false;if(n.matches('[data-preview-apply-template],[data-action="apply-template"]'))return true;
+    if(!n||owned(n)||isGenerateButton(n)||n.id==='template-undo')return false;
+    if(n.matches('[data-preview-apply-template],[data-action="apply-template"]'))return true;
     return /^(apply|apply-template|template-apply|apply-tpl|tpl-apply|applyTemplate|use-template|useTemplate)$/.test(n.id)||/^(应用|使用)(这份|此)?文案$/.test((n.textContent||n.value||'').trim());
   }
 
-  function findSource(){
-    const all=shareIds.map(id=>document.getElementById(id)).filter(Boolean);all.push(...document.querySelectorAll('[data-share-url],input[readonly][id*="share"],textarea[readonly][id*="share"],input[readonly][id*="link"]'));
-    const nodes=[...new Set(all)].filter(n=>!owned(n));return nodes.find(n=>sourceURL(n))||nodes[0]||null;
+  function nativeShareSources(){
+    const all=shareIds.map(id=>document.getElementById(id)).filter(Boolean);
+    all.push(...document.querySelectorAll('[data-share-url],input[readonly][id*="share"],textarea[readonly][id*="share"],input[readonly][id*="link"]'));
+    return [...new Set(all)].filter(n=>!owned(n));
   }
+  function findSource(){const nodes=nativeShareSources();return nodes.find(n=>sourceURL(n))||nodes[0]||null}
   function sourceURL(n){if(!n)return '';if(n instanceof HTMLInputElement||n instanceof HTMLTextAreaElement)return httpURL(n.value);if(n instanceof HTMLAnchorElement)return httpURL(n.getAttribute('href'));const data=n.getAttribute('data-share-url')||n.getAttribute('data-url');if(data)return httpURL(data);const child=n.querySelector('input,textarea,a[href]');return child?sourceURL(child):httpURL(n.textContent)}
   function editorNodes(){
     const shareSource=findSource();return [...document.querySelectorAll('input,textarea,select,[contenteditable="true"]')].filter(n=>!owned(n)&&n!==shareSource&&!shareSource?.contains(n)&&!shareIds.includes(n.id)&&!n.closest('[data-preview-ignore-state],[data-share-section],#share-section,#share-panel,#share-area,.share-section,.share-panel,.share-box')&&!['button','submit','reset','password'].includes(n.type)&&!(n.type==='hidden'&&!n.hasAttribute('data-preview-field'))&&!n.readOnly);
@@ -1342,61 +1774,107 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     if(typeof value!=='object'||value instanceof Node||value instanceof Blob||depth>10||seen.has(value))return undefined;
     seen.add(value);let out;if(Array.isArray(value))out=value.map(v=>plain(v,depth+1,seen)??null);else{out=Object.create(null);for(const key of Object.keys(value).sort()){if(['__proto__','constructor','prototype','revision','renderRevision','renderedAt','updatedAt','timestamp'].includes(key))continue;const v=plain(value[key],depth+1,seen);if(v!==undefined)out[key]=v}}seen.delete(value);return out;
   }
+  function pinState(h={}){
+    const nodes=[...document.querySelectorAll('input,select')].filter(n=>{
+      if(owned(n))return false;
+      const key=[n.id,n.name,n.dataset.previewField||''].join(' ').replace(/([a-z])([A-Z])/g,'$1 $2');
+      return n.type==='password'||/(?:^|[\s_-])(?:pin|pincode|passcode|password)(?:$|[\s_-])|pin(?:input|code|enabled|toggle|switch|check)/i.test(key);
+    });
+    const flags=nodes.filter(n=>n.type==='checkbox'||n.type==='radio');
+    const fields=nodes.filter(n=>n.type!=='checkbox'&&n.type!=='radio');
+    const security=h.security&&typeof h.security==='object'?h.security:{};
+    const explicit=h.pinEnabled===true||h.requiresPIN===true||h.requiresPin===true||h.passwordProtected===true||security.pinEnabled===true||security.requiresPIN===true;
+    const hostPIN=[h.pin,h.passcode,h.password,security.pin].some(value=>typeof value==='string'&&value.length>0);
+    const required=explicit||hostPIN||(flags.length?flags.some(n=>n.checked):fields.some(n=>fieldValue(n).length>0));
+    return {required,signature:JSON.stringify([required,nodes.map(n=>[n.id,n.name,n.type,n.type==='checkbox'||n.type==='radio'?n.checked:fieldValue(n)])])};
+  }
   function readState(){
     let h={};try{const result=adapter.getState?.();if(result&&typeof result==='object'&&typeof result.then!=='function')h=result}catch{}
     const titleEditor=first(titleSelectors),message=messageEditor(),theme=selected(document.getElementById('theme-input'));
     const title=String(h.title??((titleEditor?fieldValue(titleEditor):fieldValue(stageTitle()))||label(theme)||'专属贺卡'));
     const body=String(h.message??h.description??(message?fieldValue(message):fieldValue(stageMessage())));
-    const controls=editorNodes().map(controlData),host=plain(h)||{},contentControls=controls.filter(d=>d.id!=='template-input');
+    const controls=editorNodes().map(controlData),host=plain(h)||{},contentControls=controls.filter(d=>d.id!=='template-input'),protection=pinState(h);
     const semantic=contentControls.length||Object.keys(host).length?null:stage?[stage.textContent,[...stage.querySelectorAll('img,video')].map(n=>n.currentSrc||n.src||n.poster||'')]:null;
-    return {title,message:body,hostState:h,host,controls,fingerprint:JSON.stringify([title,body,host,contentControls,semantic])};
+    return {title,message:body,hostState:h,host,controls,protection,fingerprint:JSON.stringify([title,body,host,contentControls,semantic,protection.signature])};
   }
-  function base64Encode(s){const bytes=new TextEncoder().encode(s);let binary='';for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));return btoa(binary).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
-  function readEnvelope(){
-    try{const match=/^#pv=([A-Za-z0-9_-]+)$/.exec(location.hash);if(!match||match[1].length>3000000)return null;let s=match[1].replace(/-/g,'+').replace(/_/g,'/');s+='='.repeat((4-s.length%4)%4);const raw=atob(s),bytes=Uint8Array.from(raw,c=>c.charCodeAt(0)),v=JSON.parse(new TextDecoder().decode(bytes));return v&&v.v===1&&typeof v.r==='string'&&v.r.length<=240&&Array.isArray(v.c)&&typeof v.t==='string'&&typeof v.m==='string'?v:null}catch{return null}
+  function nativeSnapshotURL(value,requirePIN=false){
+    const url=httpURL(value);if(!url)return '';
+    try{const parsed=new URL(url);if(parsed.username||parsed.password||!/^#d=[^#&\s]+$/.test(parsed.hash))return '';if(requirePIN&&!/\.p\./.test(parsed.hash))return '';return parsed.href}catch{return ''}
   }
-  function localURL(state,rev){const url=new URL(location.href);url.hash='pv='+base64Encode(JSON.stringify({v:1,r:rev,t:state.title,m:state.message,c:state.controls.filter(d=>d.type!=='file'),s:state.host,h:originalHash}));return url.href}
+  function encryptedSnapshot(value){try{return /\.p\./.test(new URL(value,location.href).hash)}catch{return false}}
   async function restoreIncoming(){
-    if(!incoming)return;restoring=true;
-    try{
-      const nodes=editorNodes(),changed=[];
-      for(const d of incoming.c){
-        if(!d||typeof d!=='object')continue;let n=typeof d.id==='string'&&d.id?document.getElementById(d.id):null;
-        const matches=x=>x&&nodes.includes(x)&&x.tagName===d.tag&&(x.type||'')===d.type;
-        if(!matches(n))n=nodes[d.i];if(!matches(n))n=nodes.find(x=>matches(x)&&x.getAttribute('name')===d.name);if(!matches(n)||n.type==='file')continue;
-        const before=JSON.stringify(controlData(n,d.i));
-        if(n instanceof HTMLSelectElement&&Array.isArray(d.indexes)){
-          const indexes=d.indexes.filter(i=>Number.isInteger(i)&&i>=0&&i<n.options.length);
-          if(n.multiple)for(const [i,o] of [...n.options].entries())o.selected=indexes.includes(i);else n.selectedIndex=indexes[0]??-1;
-        }else if(typeof d.v==='string'){writeField(n,d.v);if(typeof d.checked==='boolean'&&(n.type==='checkbox'||n.type==='radio'))n.checked=d.checked}
-        if(before!==JSON.stringify(controlData(n,d.i)))changed.push(n);
-      }
-      if(typeof adapter.restoreState==='function')await adapter.restoreState({state:incoming.s||{},revision:incoming.r,title:incoming.t,message:incoming.m});
-      else{
-        const t=first(titleSelectors),m=messageEditor();if(t)writeField(t,incoming.t);if(m)writeField(m,incoming.m);
-        for(const n of changed)if(n.id!=='template-input')dispatchSelection(n);
-        if(m&&!changed.includes(m))m.dispatchEvent(new Event('input',{bubbles:true}));text(stageTitle(),incoming.t);text(stageMessage(),incoming.m);
-      }
-      incomingApplied=true;
-    }catch{status('部分内容尚未显示，可以稍后刷新预览。')}finally{restoring=false;templateObserved=selected(document.getElementById('template-input'));staticPaint()}
+    if(!/^#pv=/.test(location.hash))return;
+    const url=new URL(location.href);url.hash='';
+    try{history.replaceState(history.state,'',url.href)}catch{}
+    status('此预览链接已停用，请重新生成贺卡链接。');
   }
-  function readyBundle(){return bundle?.revision===revision?bundle:null}
+  function bindHostShareSources(){
+    const sources=nativeShareSources(),nodes=new Set(sources);
+    for(const source of sources)for(const child of source.querySelectorAll('input,textarea,a[href]'))if(!owned(child))nodes.add(child);
+    for(const [node,off] of hostShareWatches)if(!nodes.has(node)){off();hostShareWatches.delete(node)}
+    for(const node of nodes)if(!hostShareWatches.has(node)){
+      const bag=[],changed=()=>{hostShareWrite=true;schedule()};changed.pvNotifySame=true;
+      if('value' in node)bag.push(watchProperty(node,'value',changed));
+      const observer=new MutationObserver(changed);
+      observer.observe(node,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['value','href','data-share-url','data-url']});
+      bag.push(()=>observer.disconnect());hostShareWatches.set(node,()=>bag.forEach(off=>off()));
+    }
+  }
+  function beginHostGeneration(){
+    const next=readState();hostGeneration={id:++hostGenerationSerial,fingerprint:next.fingerprint};
+    observedHostURL=sourceURL(findSource());hostShareSeen=true;hostShareWrite=false;
+    status('正在生成分享链接…');
+  }
+  function makeHostBundle(url){
+    const old=bundle?.revision===revision?bundle:null,protectedLink=encryptedSnapshot(url);
+    return Object.freeze({revision,url,localURL:url,title:current.title,description:current.message,protected:protectedLink,file:snapshot?.revision===revision?snapshot.file:null,imageURL:protectedLink?'':old?.imageURL||''});
+  }
+  function syncHostShare(next){
+    const raw=sourceURL(findSource()),url=nativeSnapshotURL(raw,next.protection.required);
+    if(hostGeneration&&hostGeneration.fingerprint!==next.fingerprint){bundle=null;return}
+    const first=!hostShareSeen,changed=raw!==observedHostURL,written=hostShareWrite;
+    hostShareSeen=true;observedHostURL=raw;hostShareWrite=false;
+    const accepted=!!url&&(first||changed||written&&hostGeneration?.fingerprint===next.fingerprint);
+    if(accepted){hostShare={url,fingerprint:next.fingerprint};hostGeneration=null}
+    if(!url||hostShare?.url!==url||hostShare.fingerprint!==next.fingerprint){bundle=null;return}
+    const wasReady=bundle?.revision===revision&&bundle.url===url;
+    if(!wasReady||accepted)bundle=makeHostBundle(url);
+    if(bundle.protected)publicImage=null;
+    if(accepted||!wasReady){
+      for(const c of copies.values())c.reset();
+      status(bundle.protected?'链接已生成，接收方需输入 PIN 后查看。':'链接已生成，可以复制或分享。');
+    }
+  }
+  function isQRButton(n){
+    if(!n||owned(n)||isGenerateButton(n))return false;
+    return n.matches('[data-preview-qr-button],[data-action="qr"],[data-action="qrcode"],[data-action="show-qr"]')||
+      /^(?:(?:show|open)[-_]?)?(?:qr|qrcode|qr[-_]code)(?:[-_]?(?:button|btn|open|show))?$/i.test(n.id)||
+      /二维码|\bqr\s*code\b/i.test([n.textContent,n.value,n.getAttribute('aria-label')].filter(Boolean).join(' '));
+  }
+  function isNativeShareButton(n){
+    if(!n||owned(n)||isGenerateButton(n))return false;
+    return n.matches('[data-action="share"],[data-action="system-share"],#share,#share-button,#share-btn,#system-share')||
+      /^(?:系统分享|分享链接|分享贺卡|分享|Share(?: card| link)?)$/i.test(String(n.textContent||n.value||n.getAttribute('aria-label')||'').trim());
+  }
+  function readyBundle(){
+    if(bundle?.revision!==revision||hostShare?.fingerprint!==current?.fingerprint)return null;
+    const url=nativeSnapshotURL(sourceURL(findSource()),current?.protection.required);
+    return url&&url===bundle.url?bundle:null;
+  }
   function invalidateCapture(){coverDirty=true;captureId++;captureController?.abort();captureController=null;capturePromise=null;clearTimeout(captureTimer)}
   function syncState(){
     if(restoring)return;const next=readState();current=next;lastControlProbe=JSON.stringify(next.controls);
     if(next.fingerprint!==lastFingerprint){
-      lastFingerprint=next.fingerprint;serial++;revision=serial===1&&incomingApplied?incoming.r:session+'.'+serial;
-      invalidateCapture();publishController?.abort();publishController=null;snapshot=null;publicImage=null;fileShareFailed=false;
-      const url=localURL(next,revision);bundle=Object.freeze({revision,url,localURL:url,title:next.title,description:next.message,file:null,imageURL:''});
+      lastFingerprint=next.fingerprint;serial++;revision=session+'.'+serial;
+      invalidateCapture();publishController?.abort();publishController=null;snapshot=null;publicImage=null;fileShareFailed=false;bundle=null;
       for(const c of copies.values())c.reset();
-      if(ui){ui.capture=null;ui.surface.replaceChildren();ui.coverEmpty.hidden=false;text(ui.coverEmpty,'正在更新你的封面…');status(serial===1?'链接已准备好，可以直接复制。':'内容已更新，分享链接已同步。')}
+      if(ui){ui.capture=null;ui.surface.replaceChildren();ui.coverEmpty.hidden=false;text(ui.coverEmpty,'正在更新你的封面…');status(serial===1?'请先点按“生成”，准备分享链接。':'内容已更新，请重新生成分享链接。')}
       scheduleCapture();
     }
-    const source=findSource();if(source?.getAttribute('data-preview-revision')===revision){const url=sourceURL(source);if(url&&url!==bundle?.url)acceptResult({revision,url})}
+    syncHostShare(next);
     if(ui){text(ui.cardTitle,next.title);text(ui.description,next.message);ui.figure.setAttribute('aria-label',next.title+'。'+next.message);updateActions()}
     updateMetadata();
   }
-
   function imageData(blob,signal){return new Promise((resolve,reject)=>{check(signal);const reader=new FileReader(),stop=()=>{reader.abort();reject(abortError())};signal?.addEventListener('abort',stop,{once:true});const finish=()=>signal?.removeEventListener('abort',stop);reader.onload=()=>{finish();resolve(String(reader.result))};reader.onerror=()=>{finish();reject(new Error('image-read'))};reader.readAsDataURL(blob)})}
   async function resourceData(raw,signal,cache){
     const u=new URL(raw,location.href);if(u.protocol==='data:'){if(!/^data:(image\/|font\/|application\/(font|x-font|octet-stream))/i.test(raw))throw new Error('resource-type');return raw}
@@ -1472,7 +1950,7 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     const verify=()=>{check(signal);if(rev!==revision||token!==captureId)throw abortError()};
     const task=(async()=>{
       if(!state)throw new Error('state-empty');
-      const rendered=adapter.whenRendered?.({revision:rev,state:state.hostState,signal});staticPaint();await rendered;verify();await document.fonts?.ready;verify();await nextFrame(signal);await nextFrame(signal);
+      const rendered=nativeUpdate(()=>adapter.whenRendered?.({revision:rev,state:state.hostState,signal}));staticPaint();await rendered;verify();await document.fonts?.ready;verify();await nextFrame(signal);await nextFrame(signal);
       const element=adapter.getCoverElement?.(state.hostState)||stage?.querySelector('[data-preview-cover]')||stage;if(!(element instanceof Element)||!element.isConnected)throw new Error('cover-missing');
       const capture=await buildClone(element,signal);flush();verify();ui.capture=capture;ui.surface.replaceChildren(capture.clone);ui.coverEmpty.hidden=true;fitCover();animatePreview();
       let blob;
@@ -1485,31 +1963,36 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
       flush();verify();snapshot=Object.freeze({revision:rev,title:state.title,description:state.message,blob,file:typeof File==='function'?new File([blob],'专属贺卡-封面.png',{type:'image/png'}):null});coverDirty=false;
       if(bundle?.revision===rev)bundle=Object.freeze({...bundle,file:snapshot.file});updateActions();return snapshot;
     })();capturePromise=task;
-    task.catch(error=>{if(error?.name==='AbortError'||dead||rev!==revision||token!==captureId)return;if(!ui.surface.firstChild)text(ui.coverEmpty,'打开贺卡预览后，封面会显示在这里。');status('链接可以直接分享。封面暂未准备好，可点按“刷新封面”重试。')}).finally(()=>{if(capturePromise===task){capturePromise=null;captureController=null;updateActions()}});return task;
+    task.catch(error=>{if(error?.name==='AbortError'||dead||rev!==revision||token!==captureId)return;if(!ui.surface.firstChild)text(ui.coverEmpty,'打开贺卡预览后，封面会显示在这里。');status(readyBundle()?'封面暂未准备好，链接仍可分享。可点按“刷新封面”重试。':'封面暂未准备好，可点按“刷新封面”重试。分享前请先生成链接。')}).finally(()=>{if(capturePromise===task){capturePromise=null;captureController=null;updateActions()}});return task;
   }
   function notifyRendered(detail){if(detail?.revision&&detail.revision!==revision)return;invalidateCapture();schedule();scheduleCapture()}
 
   class CopyButton{
     constructor(button){
-      this.button=button;this.input=button instanceof HTMLInputElement;this.timer=0;this.saved={disabled:button.disabled,label:button.getAttribute('aria-label'),busy:button.getAttribute('aria-busy'),had:button.classList.contains('pv-copy-button'),value:this.input?button.value:null};button.classList.add('pv-copy-button');
+      this.button=button;this.input=button instanceof HTMLInputElement;this.timer=0;this.saved={disabled:button.disabled,label:button.getAttribute('aria-label'),busy:button.getAttribute('aria-busy'),title:button.getAttribute('title'),had:button.classList.contains('pv-copy-button'),value:this.input?button.value:null};button.classList.add('pv-copy-button');
       if(!this.input){this.original=E('span');this.original.hidden=true;this.original.append(...button.childNodes);this.icons=E('span','pv-copy-icons');this.icons.setAttribute('aria-hidden','true');const a=icon('copy'),b=icon('check');a.classList.add('pv-copy-idle');b.classList.add('pv-copy-check');this.icons.append(a,b);this.label=E('span','','复制链接');button.append(this.original,this.icons,this.label)}this.setLabel('复制链接');
     }
     setLabel(s){if(this.input)this.button.value=s;else text(this.label,s);attr(this.button,'aria-label',s)}
     reset(){clearTimeout(this.timer);this.button.classList.remove('pv-copy-success');this.setLabel('复制链接')}
     feedback(success,event){this.reset();this.button.classList.toggle('pv-copy-success',success);this.setLabel(success?'已复制':'链接已选中');if(success)ripple(this.button,event);this.timer=setTimeout(()=>{if(!dead)this.reset()},success?2200:3200)}
-    destroy(){clearTimeout(this.timer);clearRipple(this.button);this.button.classList.remove('pv-copy-success');if(!this.saved.had)this.button.classList.remove('pv-copy-button');this.button.disabled=this.saved.disabled;attr(this.button,'aria-label',this.saved.label);attr(this.button,'aria-busy',this.saved.busy);if(this.input)this.button.value=this.saved.value;else{this.original.replaceWith(...this.original.childNodes);this.icons.remove();this.label.remove()}}
+    destroy(){clearTimeout(this.timer);clearRipple(this.button);this.button.classList.remove('pv-copy-success');if(!this.saved.had)this.button.classList.remove('pv-copy-button');this.button.disabled=this.saved.disabled;attr(this.button,'aria-label',this.saved.label);attr(this.button,'aria-busy',this.saved.busy);attr(this.button,'title',this.saved.title);if(this.input)this.button.value=this.saved.value;else{this.original.replaceWith(...this.original.childNodes);this.icons.remove();this.label.remove()}}
   }
-  function registerCopy(button){if(button&&!copies.has(button)&&(button instanceof HTMLButtonElement||button instanceof HTMLInputElement))copies.set(button,new CopyButton(button))}
+  function registerCopy(button){if(button&&!isGenerateButton(button)&&!copies.has(button)&&(button instanceof HTMLButtonElement||button instanceof HTMLInputElement))copies.set(button,new CopyButton(button))}
   function updateActions(){
-    if(!ui||dead)return;const ready=readyBundle(),canShare=typeof navigator.share==='function';
-    const value=ready?.url||'';if(ui.link.value!==value)ui.link.value=value;ui.link.placeholder='正在准备分享链接';
+    if(dead)return;syncTemplateUndo();syncNativeGenerate();if(!ui)return;
+    const ready=readyBundle(),canShare=typeof navigator.share==='function',hint='请先点按“生成”，准备分享链接。';
+    const value=ready?.url||'';if(ui.link.value!==value)ui.link.value=value;ui.link.placeholder='请先生成分享链接';
     let domain=location.host||'专属贺卡';try{if(ready)domain=new URL(ready.url).host||domain}catch{}text(ui.domain,domain);
     ui.refresh.disabled=!!capturePromise;text(ui.refresh,capturePromise?'正在更新封面…':'刷新封面');
-    ui.publish.disabled=!!publishController||!ready;text(ui.publish,publishController?'正在发布…':'公开预览（可选）');
-    ui.share.hidden=!canShare;ui.share.disabled=!ready||shareBusy;text(ui.shareLabel,ready?.file?'分享贺卡':'分享链接');
-    ui.linkShare.hidden=!canShare||!fileShareFailed;ui.linkShare.disabled=!ready||shareBusy;
+    ui.publish.hidden=true;ui.publish.disabled=true;
+    ui.share.hidden=!canShare;ui.share.disabled=!ready||shareBusy;text(ui.shareLabel,'分享链接');
+    ui.share.title=ready?'使用系统分享':hint;
+    ui.linkShare.hidden=true;ui.linkShare.disabled=true;
     ui.save.disabled=snapshot?.revision!==revision;
-    for(const c of copies.values()){c.button.disabled=!ready||copyBusy;attr(c.button,'aria-busy',copyBusy?'true':null)}
+    for(const c of copies.values()){
+      c.button.disabled=!ready||copyBusy;c.button.title=ready?'复制这张贺卡的分享链接':hint;
+      attr(c.button,'aria-busy',copyBusy?'true':null);
+    }
   }
   function legacyCopy(value){
     const active=document.activeElement,selection=window.getSelection(),ranges=[];if(selection)for(let i=0;i<selection.rangeCount;i++)ranges.push(selection.getRangeAt(i).cloneRange());
@@ -1517,7 +2000,7 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     try{success=document.execCommand('copy')}catch{}input.remove();if(active instanceof HTMLElement&&active.isConnected)active.focus({preventScroll:true});if(selection)try{selection.removeAllRanges();for(const r of ranges)selection.addRange(r)}catch{}return success;
   }
   async function copyLink(button,event){
-    flush();const item=readyBundle();if(!item||copyBusy)return;copyBusy=true;updateActions();ripple(button,event);let success=false;
+    flush();const item=readyBundle();if(!item){status('请先点按“生成”，准备分享链接。');return}if(copyBusy)return;copyBusy=true;updateActions();ripple(button,event);let success=false;
     try{if(isSecureContext&&navigator.clipboard?.writeText){try{await navigator.clipboard.writeText(item.url);success=true}catch{}}if(!success&&!dead)success=legacyCopy(item.url);if(dead)return;
       if(item.revision!==revision){status(success?'刚才的链接已复制。当前内容已有更新，可再次复制。':'内容已更新，请再次复制。');return}
       for(const c of copies.values())c.feedback(success,event);
@@ -1525,40 +2008,33 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     }finally{copyBusy=false;if(!dead)updateActions()}
   }
   function shareCard(event,linkOnly=false){
-    flush();const item=readyBundle();if(!item||shareBusy||typeof navigator.share!=='function')return;
-    const base={title:item.title,text:item.description.slice(0,280),url:item.url};let payload=base,withFile=false;
-    if(!linkOnly&&item.file&&typeof navigator.canShare==='function'){const full={...base,files:[item.file]};try{if(navigator.canShare(full)){payload=full;withFile=true}}catch{}}
-    shareBusy=true;updateActions();ripple(linkOnly?ui.linkShare:ui.share,event);let operation;try{operation=navigator.share(payload)}catch(error){operation=Promise.reject(error)}
+    flush();const item=readyBundle();if(!item){status('请先点按“生成”，准备分享链接。');return}
+    if(shareBusy||typeof navigator.share!=='function')return;
+    shareBusy=true;updateActions();ripple(linkOnly?ui.linkShare:ui.share,event);
+    let operation;try{operation=navigator.share({url:item.url})}catch(error){operation=Promise.reject(error)}
     Promise.resolve(operation).then(()=>{if(!dead&&item.revision===revision)status('已交给系统分享。')}).catch(error=>{
-      if(dead||item.revision!==revision)return;if(error?.name==='AbortError')status('已取消分享，仍可随时复制链接。');else if(withFile){fileShareFailed=true;status('封面未能发送，可以选择“仅分享链接”。')}else status('分享暂未完成，可以复制链接后发送。');
+      if(dead||item.revision!==revision)return;
+      status(error?.name==='AbortError'?'已取消分享，仍可随时复制链接。':'分享暂未完成，可以复制链接后发送。');
     }).finally(()=>{shareBusy=false;if(!dead)updateActions()});
   }
   function downloadCover(){
     flush();const item=snapshot;if(!item||item.revision!==revision)return;const url=URL.createObjectURL(item.blob);objectURLs.add(url);const a=E('a');a.dataset.pvOwned='';a.href=url;a.download='专属贺卡-封面.png';a.hidden=true;document.body.append(a);a.click();a.remove();setTimeout(()=>{URL.revokeObjectURL(url);objectURLs.delete(url)},30000);status('封面已准备下载。');
   }
   function acceptResult(result){
-    if(!result||result.revision!==revision)return false;const url=httpURL(result.url);if(!url||!current)return false;const old=readyBundle(),imageURL=httpURL(result.imageURL);
-    bundle=Object.freeze({revision,url,localURL:old?.localURL||localURL(current,revision),title:current.title,description:current.message,file:snapshot?.revision===revision?snapshot.file:null,imageURL:imageURL||old?.imageURL||''});
-    if(imageURL)publicImage={revision,url:imageURL};updateActions();updateMetadata();return true;
+    if(!result||result.revision!==revision||!current)return false;
+    const url=nativeSnapshotURL(sourceURL(findSource()),current.protection.required);
+    if(!url||httpURL(result.url)!==url)return false;
+    hostShare={url,fingerprint:current.fingerprint};hostGeneration=null;
+    observedHostURL=sourceURL(findSource());hostShareSeen=true;hostShareWrite=false;
+    bundle=makeHostBundle(url);
+    const imageURL=bundle.protected?'':httpURL(result.imageURL);
+    if(bundle.protected)publicImage=null;
+    else if(imageURL){publicImage={revision,url:imageURL};bundle=Object.freeze({...bundle,imageURL})}
+    updateActions();updateMetadata();return true;
   }
   async function publishPublicPreview(){
-    flush();const ready=readyBundle();if(!ready||publishController)return;
-    const rev=revision,state=current,id=++publishId,controller=new AbortController();publishController=controller;const signal=controller.signal;
-    const timeout=setTimeout(()=>controller.abort(),30000);updateActions();status('正在准备公开预览，当前链接仍可复制和分享。');
-    try{
-      const shot=await ensureSnapshot();check(signal);if(rev!==revision)throw abortError();
-      const request={revision:rev,state:state.hostState,title:shot.title,description:shot.description,url:ready.localURL,target:ready.localURL,blob:shot.blob,signal};let result;
-      if(typeof adapter.publishShare==='function')result=await adapter.publishShare(request);
-      else{
-        const endpoint=adapter.publishEndpoint||root.getAttribute('data-preview-publish-endpoint')||'/__preview/share',target=new URL(endpoint,location.href);if(target.origin!==location.origin)throw new Error('publish-origin');
-        const image=await imageData(shot.blob,signal);check(signal);const response=await fetch(target.href,{method:'POST',credentials:'same-origin',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({revision:rev,title:shot.title,description:shot.description,target:ready.localURL,image})});if(!response.ok)throw new Error('publish-http');result=await response.json();
-      }
-      check(signal);if(rev!==revision||id!==publishId)throw abortError();if(result?.revision!==rev||!httpURL(result.url)||!httpURL(result.imageURL))throw new Error('publish-version');
-      acceptResult(result);status('公开预览已准备好，复制链接即可发送。');
-    }catch(error){if(!dead&&rev===revision)status('公开预览暂未完成。当前链接与封面仍可复制和分享。')}
-    finally{clearTimeout(timeout);if(publishController===controller)publishController=null;if(!dead)updateActions()}
+    flush();status(readyBundle()?'复制链接或使用系统分享，即可发送这张贺卡。':'请先点按“生成”，准备分享链接。');
   }
-
   const metaSaved=[],metaCreated=new Set(),metaNodes=new Map();
   const baseMeta=new Map([['og:type','property'],['og:title','property'],['og:description','property'],['og:url','property'],['twitter:card','name'],['twitter:title','name'],['twitter:description','name']]);
   const imageMeta=['og:image','og:image:url','og:image:secure_url','og:image:type','og:image:width','og:image:height','og:image:alt','twitter:image','twitter:image:src','twitter:image:alt','twitter:image:width','twitter:image:height'];
@@ -1567,25 +2043,30 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
   }
   function setMeta(name,value){let n=metaNodes.get(name);if(value==null||value===''){n?.remove();return}if(!n){n=E('meta');n.setAttribute(baseMeta.get(name)||(name.startsWith('twitter:')?'name':'property'),name);metaNodes.set(name,n);metaCreated.add(n)}if(!n.isConnected)document.head.append(n);attr(n,'content',value)}
   function updateMetadata(){
-    if(!current)return;const ready=readyBundle(),image=publicImage?.revision===revision?publicImage.url:'';
-    setMeta('og:type','website');setMeta('og:title',current.title);setMeta('og:description',current.message.slice(0,1000));setMeta('og:url',ready?.url||null);
-    setMeta('twitter:card',image?'summary_large_image':'summary');setMeta('twitter:title',current.title);setMeta('twitter:description',current.message.slice(0,1000));
-    const keep=new Map(image?[['og:image',image],['og:image:type','image/png'],['og:image:width','1200'],['og:image:height','630'],['og:image:alt',current.title],['twitter:image',image],['twitter:image:alt',current.title]]:[]);
+    if(!current)return;
+    const ready=readyBundle(),locked=current.protection.required||ready?.protected||encryptedSnapshot(sourceURL(findSource()));
+    const title=locked?'专属贺卡':current.title,description=locked?'输入 PIN 后查看贺卡。':current.message.slice(0,1000);
+    const image=!locked&&publicImage?.revision===revision?publicImage.url:'';
+    setMeta('og:type','website');setMeta('og:title',title);setMeta('og:description',description);setMeta('og:url',ready?.url||null);
+    setMeta('twitter:card',image?'summary_large_image':'summary');setMeta('twitter:title',title);setMeta('twitter:description',description);
+    const keep=new Map(image?[['og:image',image],['og:image:type','image/png'],['og:image:width','1200'],['og:image:height','630'],['og:image:alt',title],['twitter:image',image],['twitter:image:alt',title]]:[]);
     for(const name of new Set([...imageMeta,...[...metaNodes.keys()].filter(k=>/^(og:image|twitter:image)(:.*)?$/.test(k))]))setMeta(name,keep.get(name)||null);
   }
   function setPublicCoverURL(value,rev){
+    flush();
     if(!value){publicImage=null;if(bundle)bundle=Object.freeze({...bundle,imageURL:''});updateMetadata();return true}
-    const url=httpURL(value);if(rev!==revision||!url)return false;publicImage={revision:rev,url};if(bundle)bundle=Object.freeze({...bundle,imageURL:url});updateMetadata();return true;
+    if(current?.protection.required||encryptedSnapshot(sourceURL(findSource())))return false;
+    const url=httpURL(value);if(rev!==revision||!url)return false;
+    publicImage={revision:rev,url};if(bundle)bundle=Object.freeze({...bundle,imageURL:url});updateMetadata();return true;
   }
-
   function createPanel(){
-    const panel=E('section','pv-ui pv-share pv-panel');panel.dataset.pvOwned='';panel.setAttribute('aria-labelledby','pv-share-title');const heading=E('h3','pv-title','把心意，带给对方');heading.id='pv-share-title';panel.append(heading,E('p','pv-description','复制链接即可发送，也可以连同封面一起分享。'));
+    const panel=E('section','pv-ui pv-share pv-panel');panel.dataset.pvOwned='';panel.setAttribute('aria-labelledby','pv-share-title');const heading=E('h3','pv-title','把心意，带给对方');heading.id='pv-share-title';panel.append(heading,E('p','pv-description','先生成分享链接，再复制或使用系统分享。封面可以单独保存。'));
     const card=E('div','pv-share-card'),figure=E('div','pv-cover-viewport');figure.setAttribute('role','img');const surface=E('div','pv-cover-surface');surface.setAttribute('inert','');surface.setAttribute('aria-hidden','true');const coverEmpty=E('span','pv-cover-empty','正在准备你的封面…');figure.append(surface,coverEmpty);
     const info=E('div','pv-share-info'),domain=E('span','pv-domain'),cardTitle=E('p','pv-card-title'),description=E('div','pv-card-description');info.append(domain,cardTitle,description);card.append(figure,info);
     const box=E('div','pv-linkbox'),link=E('input','pv-url');link.type='text';link.readOnly=true;link.spellcheck=false;link.autocomplete='off';link.setAttribute('aria-label','当前贺卡的分享链接');box.append(icon('link'),link);
     const actions=E('div','pv-actions');function button(label,name){const b=E('button','pv-action');b.type='button';if(name)b.append(icon(name));const span=E('span','',label);b.append(span);actions.append(b);return [b,span]}
     const [copy]=button('复制链接'),[share,shareLabel]=button('分享链接','share'),[linkShare]=button('仅分享链接','link'),[save]=button('保存封面','download'),[refresh]=button('刷新封面'),[publish]=button('公开预览（可选）');copy.disabled=share.disabled=save.disabled=publish.disabled=true;linkShare.hidden=true;
-    const live=E('p','pv-status');live.setAttribute('role','status');live.setAttribute('aria-live','polite');live.setAttribute('aria-atomic','true');panel.append(card,box,actions,live);
+    const live=E('p','pv-status');live.id='pv-share-status';live.setAttribute('role','status');live.setAttribute('aria-live','polite');live.setAttribute('aria-atomic','true');panel.append(card,box,actions,live);
     ui={root:panel,figure,surface,coverEmpty,domain,cardTitle,description,link,copy,share,shareLabel,linkShare,save,refresh,publish,status:live,capture:null,parent:null};registerCopy(copy);
     listen(share,'click',e=>shareCard(e));listen(linkShare,'click',e=>shareCard(e,true));listen(save,'click',downloadCover);listen(publish,'click',publishPublicPreview);
     listen(refresh,'click',e=>{ripple(refresh,e);invalidateCapture();ensureSnapshot().catch(()=>{});updateActions()});listen(link,'click',()=>link.select());
@@ -1598,13 +2079,25 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     const active=ui.root.contains(document.activeElement)?document.activeElement:null;if(ui.parent!==parent){releaseParent(ui.parent);ui.parent=parent;keepParent(parent)}a.after(ui.root);if(active?.isConnected&&document.activeElement!==active)active.focus({preventScroll:true});
   }
   function bindStage(){
-    const next=document.getElementById('stage');if(next===stage)return;stageObserver?.disconnect();stage=next;invalidateCapture();
-    if(stage){stageObserver=new MutationObserver(records=>{if(records.every(r=>owned(r.target)))return;invalidateCapture();schedule();scheduleCapture()});stageObserver.observe(stage,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['src','poster','data-card-title','data-card-message','data-theme','data-atmosphere','data-preview-revision','data-card-revision']})}
+    const next=document.getElementById('stage');if(next===stage)return;
+    stageObserver?.disconnect();motionStageObserver?.disconnect();stage=next;invalidateCapture();
+    if(stage){
+      stageObserver=new MutationObserver(records=>{if(records.every(r=>owned(r.target)))return;invalidateCapture();schedule();scheduleCapture()});
+      stageObserver.observe(stage,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['src','poster','data-card-title','data-card-message','data-theme','data-atmosphere','data-preview-revision','data-card-revision']});
+      motionStageObserver=new MutationObserver(()=>{});
+      motionStageObserver.observe(stage,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['style','class','transform','opacity','fill','d']});
+    }
     staticPaint();
   }
   function bindFields(){
     const nodes=editorNodes(),next=new Set(nodes);for(const [n,off] of fieldWatches)if(!next.has(n)){off();fieldWatches.delete(n)}
-    for(const n of nodes)if(!fieldWatches.has(n)){const bag=[];if('value' in n)bag.push(watchProperty(n,'value',changedContent));if(n.type==='checkbox'||n.type==='radio')bag.push(watchProperty(n,'checked',changedContent));if(n instanceof HTMLSelectElement)bag.push(watchProperty(n,'selectedIndex',changedContent));fieldWatches.set(n,()=>bag.forEach(f=>f()))}
+    for(const n of nodes)if(!fieldWatches.has(n)){
+      const bag=[],changed=()=>{templateFieldEdited(n);changedContent()};
+      if('value' in n)bag.push(watchProperty(n,'value',changed));
+      if(n.type==='checkbox'||n.type==='radio')bag.push(watchProperty(n,'checked',changed));
+      if(n instanceof HTMLSelectElement)bag.push(watchProperty(n,'selectedIndex',changed));
+      fieldWatches.set(n,()=>bag.forEach(f=>f()));
+    }
   }
   function scan(){
     scanDirty=false;bindStage();
@@ -1612,12 +2105,12 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
       if(source instanceof HTMLSelectElement&&!source.multiple&&!pickers.has(config[0])){if(config[1]==='template')indexTemplates(source,librarySource===source?libraryItems:[]);try{pickers.set(config[0],new Picker(source,config))}catch{source.classList.remove('pv-managed-native');source.removeAttribute('aria-hidden');source.removeAttribute('tabindex')}}pickers.get(config[0])?.ensureMount();
     }
     const templateSource=document.getElementById('template-input');if(templateSource!==templateObservedSource){templateObservedSource=templateSource;templateObserved=selected(templateSource);loadTemplates()}
-    if(!ui)createPanel();mountPanel();registerCopy(document.getElementById('copy'));for(const [n,c] of copies)if(!n.isConnected&&n!==ui.copy){c.destroy();copies.delete(n)}bindFields();if(!allowed())freezeMedia();
+    if(!ui)createPanel();mountPanel();registerCopy(document.getElementById('copy'));for(const [n,c] of copies)if(!n.isConnected&&n!==ui.copy){c.destroy();copies.delete(n)}bindFields();bindHostShareSources();if(!allowed())freezeMedia();
   }
   function flush(){
     if(dead||!started)return;if(frame){nativeCAF(frame);frame=0}if(scanDirty)scan();
     for(const p of pickers.values()){if(p.dirty)p.reconcile();else if(p.stamp()!==p.previousStamp)p.sync();p.ensureMount()}
-    if(!restoring){if(templateTransaction&&selected(document.getElementById('template-input'))!==templateTransaction.option)cancelTemplate();applySelectedTemplate()}
+    if(!restoring){reconcileTemplateHistory();if(templateTransaction&&selected(document.getElementById('template-input'))!==templateTransaction.option)cancelTemplate();applySelectedTemplate()}
     const theme=selected(document.getElementById('theme-input')),color=theme?.dataset.accent||themeArt[theme?.value]?.[0];if(color&&colorOK(color)&&root.style.getPropertyValue('--pv-accent')!==color)root.style.setProperty('--pv-accent',color);
     syncState();mountPanel();
   }
@@ -1629,11 +2122,12 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
       if(dead||document.hidden)return;let changed=false;
       for(const p of pickers.values()){if(!p.source.isConnected||!p.root.isConnected||p.anchor().nextElementSibling!==p.root){scanDirty=true;changed=true}else if(p.stamp()!==p.previousStamp)changed=true}
       if(!ui?.root.isConnected){scanDirty=true;changed=true}const probe=JSON.stringify(editorNodes().map(controlData));if(probe!==lastControlProbe)changed=true;
+      if(sourceURL(findSource())!==observedHostURL||hostShareWrite)changed=true;
       if(changed)changedContent();else updateActions();startPoll();
     },1200);
   }
   function configure(next){
-    cancelTemplate();invalidateCapture();publishController?.abort();publishController=null;try{unsubscribe?.()}catch{}unsubscribe=null;adapter=next&&typeof next==='object'?next:{};
+    clearTemplateHistory();invalidateCapture();publishController?.abort();publishController=null;try{unsubscribe?.()}catch{}unsubscribe=null;adapter=next&&typeof next==='object'?next:{};
     if(!started)return;if(typeof adapter.subscribe==='function')try{const off=adapter.subscribe(refresh);if(typeof off==='function')unsubscribe=off}catch{}
     motionKey='';emitMotion();loadTemplates();refresh();
   }
@@ -1641,21 +2135,41 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     if(dead||started)return;started=true;restoring=!!incoming;initMetadata();
     if('IntersectionObserver' in window)intersection=new IntersectionObserver(entries=>{for(const e of entries)e.target.classList.toggle('pv-inview',e.isIntersecting)},{rootMargin:'24px',threshold:.01});
     listen(window,'click',e=>{
-      const target=e.target instanceof Element?e.target:null,b=target?.closest('button,input[type="button"],input[type="submit"]');if(!b)return;
+      const target=e.target instanceof Element?e.target:null;
+      const b=target?.closest('button,input[type="button"],input[type="submit"],[data-preview-qr-button],[data-action="qr"],[data-action="qrcode"],[data-action="show-qr"],a#qr,a#qr-code');if(!b)return;
+      if(isGenerateButton(b)){beginNativeAction('generate');beginHostGeneration();return}
+      if(b.id==='template-undo'){e.preventDefault();e.stopImmediatePropagation();undoTemplate();return}
       if(b.id==='copy'||copies.has(b)){registerCopy(b);e.preventDefault();e.stopImmediatePropagation();copyLink(b,e);return}
+      if(isQRButton(b)){
+        flush();
+        if(!readyBundle()){e.preventDefault();e.stopImmediatePropagation();status('请先点按“生成”，再查看二维码。');return}
+        beginNativeAction('qr');return;
+      }
+      if(isNativeShareButton(b)){
+        e.preventDefault();e.stopImmediatePropagation();
+        if(typeof navigator.share==='function')shareCard(e,true);else copyLink(ui.copy,e);return;
+      }
       if(isTemplateApplyButton(b)){e.preventDefault();e.stopImmediatePropagation();applySelectedTemplate(true)}
     },true);
     const onEdit=e=>{
-      if(owned(e.target))return;if(e.target?.id==='template-input'){e.stopImmediatePropagation();applySelectedTemplate();schedule();return}if(!restoring)changedContent();
+      if(owned(e.target))return;
+      if(!restoring)beginNativeAction('edit');
+      if(e.target?.id==='template-input'){
+        e.stopImmediatePropagation();
+        if(restoring||templateWriteDepth){templateObservedSource=e.target;templateObserved=selected(e.target)}
+        else applySelectedTemplate();
+        schedule();return;
+      }
+      if(!restoring){templateFieldEdited(e.target);changedContent()}
     };
     listen(window,'input',onEdit,true);listen(window,'change',onEdit,true);
-    listen(document,'reset',e=>queueMicrotask(()=>{if(e.defaultPrevented||dead)return;cancelTemplate();templateObserved=selected(document.getElementById('template-input'));refresh()}),true);
+    listen(document,'reset',e=>queueMicrotask(()=>{if(e.defaultPrevented||dead)return;clearTemplateHistory();templateObservedSource=document.getElementById('template-input');templateObserved=selected(templateObservedSource);refresh()}),true);
     listen(document,'visibilitychange',()=>{emitMotion();if(document.hidden){clearTimeout(poll);clearTimeout(captureTimer);captureController?.abort();capturePromise=null}else{scanDirty=true;schedule();startPoll();if(coverDirty||!snapshot)scheduleCapture()}});
     if(media.addEventListener)listen(media,'change',emitMotion);else{media.addListener(emitMotion);clean.push(()=>media.removeListener(emitMotion))}
     listen(document,'animationstart',()=>{if(!allowed())for(const a of document.getAnimations?.()||[])if(a.playState==='running'){pausedAnimations.add(a);try{a.pause()}catch{}}},true);
     listen(document,'play',e=>{if(!allowed()&&e.target instanceof HTMLMediaElement&&!owned(e.target)){pausedMedia.add(e.target);e.target.pause()}},true);
     listen(window,'resize',()=>{fitCover();if(!snapshot)scheduleCapture()},{passive:true});listen(window,'pageshow',refresh);listen(window,'popstate',refresh);
-    listen(window,'hashchange',()=>{const next=readEnvelope();if(next&&next.r!==revision)location.reload();else refresh()});
+    listen(window,'hashchange',()=>{restoreIncoming();refresh()});
     listen(document,'preview-ui:refresh',refresh);listen(document,'preview-ui:rendered',e=>notifyRendered(e.detail));listen(document,'preview-ui:share-ready',e=>{flush();acceptResult(e.detail)});
     bodyObserver=new MutationObserver(records=>{
       const unhealthy=[...pickers.values()].some(p=>!p.source.isConnected||!p.root.isConnected||p.anchor().nextElementSibling!==p.root);
@@ -1665,13 +2179,14 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     scan();emitMotion();await restoreIncoming();if(dead)return;restoring=false;configure(adapter);flush();startPoll();staticPaint();
   }
   function destroy(){
-    if(dead)return;dead=true;nativeCAF(frame);nativeCAF(pulseFrame);clearTimeout(poll);clearTimeout(captureTimer);cancelTemplate();captureController?.abort();publishController?.abort();try{unsubscribe?.()}catch{}librarySerial++;
-    bodyObserver?.disconnect();stageObserver?.disconnect();intersection?.disconnect();clean.forEach(f=>f());for(const off of fieldWatches.values())off();fieldWatches.clear();
+    if(dead)return;dead=true;nativePaintAction=null;nativeCAF(frame);nativeCAF(pulseFrame);clearTimeout(poll);clearTimeout(captureTimer);cancelTemplate();captureController?.abort();publishController?.abort();try{unsubscribe?.()}catch{}librarySerial++;
+    bodyObserver?.disconnect();stageObserver?.disconnect();motionStageObserver?.disconnect();intersection?.disconnect();for(const off of hostShareWatches.values())off();hostShareWatches.clear();motionCanvasContexts.clear();canvasShadows.clear();canvasCommands.length=0;for(const job of deferredPaints)job.reject(abortError());deferredPaints.clear();clean.forEach(f=>f());for(const off of fieldWatches.values())off();fieldWatches.clear();
+    restoreTemplateControls();
     for(const p of pickers.values())p.destroy();pickers.clear();for(const c of copies.values())c.destroy();copies.clear();for(const b of [...ripples.keys()])clearRipple(b);for(const url of objectURLs)URL.revokeObjectURL(url);objectURLs.clear();ui?.root.remove();releaseParent(ui?.parent);
     for(const n of metaCreated)n.remove();for(const saved of [...metaSaved].reverse()){attr(saved.node,'content',saved.content);document.head.insertBefore(saved.node,saved.next?.parentNode===document.head?saved.next:null)}
     attr(root,'data-pv-motion',savedMotion);if(savedAccent)root.style.setProperty('--pv-accent',savedAccent);else root.style.removeProperty('--pv-accent');
     if(Element.prototype.animate===wrappedAnimate)Element.prototype.animate=originalAnimate;
-    for(const {proto,key,descriptor,wrapped} of canvasPatches)if(Object.getOwnPropertyDescriptor(proto,key)?.value===wrapped)Object.defineProperty(proto,key,descriptor);
+    for(const {proto,key,descriptor,installed} of canvasPatches){const current=Object.getOwnPropertyDescriptor(proto,key);if(current&&current.value===installed.value&&current.get===installed.get&&current.set===installed.set)Object.defineProperty(proto,key,descriptor)}
     if(window.requestAnimationFrame===gatedRAF)window.requestAnimationFrame=savedRAF;if(window.cancelAnimationFrame===gatedCAF)window.cancelAnimationFrame=savedCAF;
     for(const job of rafJobs.values()){if(job.ticket)nativeCAF(job.ticket);nativeRAF(job.fn)}rafJobs.clear();
     for(const a of pausedAnimations)if(a.playState==='paused')try{a.play()}catch{}pausedAnimations.clear();for(const n of pausedSVG)if(n.isConnected)try{n.unpauseAnimations()}catch{}pausedSVG.clear();for(const n of pausedMedia)if(n.isConnected&&n.paused)try{n.play()?.catch(()=>{})}catch{}pausedMedia.clear();
@@ -1683,7 +2198,7 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     setShareResult(result){flush();return acceptResult(result)},
     setPublicCoverURL,
     setTemplates(items){libraryItems=items||[];librarySource=document.getElementById('template-input');indexTemplates(librarySource,libraryItems);schedule()},
-    registerMotionController(fn){if(typeof fn!=='function')throw new TypeError('motion controller must be a function');motionControllers.add(fn);paintOnce(()=>fn({paused:!allowed(),reduced:media.matches,hidden:document.hidden,userPaused}));return ()=>motionControllers.delete(fn)}
+    registerMotionController(fn){if(typeof fn!=='function')throw new TypeError('motion controller must be a function');motionControllers.add(fn);motionNotice(()=>fn({paused:!allowed(),reduced:media.matches,hidden:document.hidden,userPaused}));return ()=>motionControllers.delete(fn)}
   });
   if(document.readyState==='loading')listen(document,'DOMContentLoaded',boot,{once:true});else boot();
 })();
@@ -1713,7 +2228,7 @@ async function digest(meta,bytes){
 }
 function htmlFor(card,origin,id){
   const url=origin+PREFIX+'/'+id,image=url+'/cover.png',nonce=crypto.randomUUID(),title=escapeHTML(card.title),description=escapeHTML(card.description),target=escapeHTML(card.target);
-  const html=`<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>${title}</title><meta name='description' content='${description}'><meta property='og:type' content='website'><meta property='og:title' content='${title}'><meta property='og:description' content='${description}'><meta property='og:url' content='${escapeHTML(url)}'><meta property='og:image' content='${escapeHTML(image)}'><meta property='og:image:type' content='image/png'><meta property='og:image:width' content='1200'><meta property='og:image:height' content='630'><meta property='og:image:alt' content='${title}'><meta name='twitter:card' content='summary_large_image'><meta name='twitter:title' content='${title}'><meta name='twitter:description' content='${description}'><meta name='twitter:image' content='${escapeHTML(image)}'><meta name='twitter:image:alt' content='${title}'><link rel='canonical' href='${escapeHTML(url)}'><style nonce='${nonce}'>:root{color-scheme:light dark;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Neue','PingFang SC',sans-serif}body{margin:0;padding:1rem;background:Canvas;color:CanvasText}main{max-width:48rem;margin:2rem auto}img{display:block;width:100%;height:auto;border-radius:1rem}h1,p{overflow-wrap:anywhere}p{white-space:pre-wrap;line-height:1.7}a{display:inline-block;min-height:44px;box-sizing:border-box;padding:.75rem 1rem;border:1px solid currentColor;border-radius:.75rem;color:inherit}a:focus-visible{outline:3px solid Highlight;outline-offset:3px}</style></head><body><main><img src='${escapeHTML(image)}' width='1200' height='630' alt='${title}'><h1>${title}</h1><p>${description}</p><a href='${target}'>打开贺卡</a></main><script id="pv-undo-bridge">(()=>{let prev=document.getElementById('body-input')?.value??'';document.addEventListener('input',e=>{if(e.target.id==='body-input'&&e.isTrusted)prev=e.target.value},true);setInterval(()=>{const body=document.getElementById('body-input'),u=document.getElementById('template-undo');if(body&&u&&body.value!==prev&&u.disabled)u.disabled=false},100);document.addEventListener('click',e=>{if(e.target.id!=='template-undo')return;const body=document.getElementById('body-input');if(body.value!==prev){e.stopImmediatePropagation();body.value=prev;body.dispatchEvent(new Event('input',{bubbles:true}));e.target.disabled=true}},true)})();</script></body></html>`;
+  const html=`<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>${title}</title><meta name='description' content='${description}'><meta property='og:type' content='website'><meta property='og:title' content='${title}'><meta property='og:description' content='${description}'><meta property='og:url' content='${escapeHTML(url)}'><meta property='og:image' content='${escapeHTML(image)}'><meta property='og:image:type' content='image/png'><meta property='og:image:width' content='1200'><meta property='og:image:height' content='630'><meta property='og:image:alt' content='${title}'><meta name='twitter:card' content='summary_large_image'><meta name='twitter:title' content='${title}'><meta name='twitter:description' content='${description}'><meta name='twitter:image' content='${escapeHTML(image)}'><meta name='twitter:image:alt' content='${title}'><link rel='canonical' href='${escapeHTML(url)}'><style nonce='${nonce}'>:root{color-scheme:light dark;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Neue','PingFang SC',sans-serif}body{margin:0;padding:1rem;background:Canvas;color:CanvasText}main{max-width:48rem;margin:2rem auto}img{display:block;width:100%;height:auto;border-radius:1rem}h1,p{overflow-wrap:anywhere}p{white-space:pre-wrap;line-height:1.7}a{display:inline-block;min-height:44px;box-sizing:border-box;padding:.75rem 1rem;border:1px solid currentColor;border-radius:.75rem;color:inherit}a:focus-visible{outline:3px solid Highlight;outline-offset:3px}</style></head><body><main><img src='${escapeHTML(image)}' width='1200' height='630' alt='${title}'><h1>${title}</h1><p>${description}</p><a href='${target}'>打开贺卡</a></main></body></html>`;
   return {html,nonce};
 }
 export default{
@@ -1730,7 +2245,7 @@ export default{
         const body=await limitedJSON(request);
         if(typeof body.revision!=='string'||body.revision.length<1||body.revision.length>240)throw new Error('revision');
         if(typeof body.title!=='string'||body.title.length>2000||typeof body.description!=='string'||body.description.length>20000)throw new Error('text');
-        const target=new URL(body.target);if(!/^https?:$/.test(target.protocol)||target.origin!==u.origin||target.username||target.password)throw new Error('target');if(target.pathname===PREFIX||target.pathname.startsWith(PREFIX+'/'))throw new Error('recursive-target');
+        const target=new URL(body.target);if(!/^https?:$/.test(target.protocol)||target.origin!==u.origin||target.username||target.password)throw new Error('target');if(target.pathname===PREFIX||target.pathname.startsWith(PREFIX+'/'))throw new Error('recursive-target');if(!/^#d=[^#&\s]+$/.test(target.hash)||/\.p\./.test(target.hash))throw new Error('target');
         const bytes=pngBytes(body.image),card={revision:body.revision,title:body.title,description:body.description,target:target.href},id=await digest(card,bytes),key='cards/'+id;
         await env.PREVIEW_CARDS.put(key+'/cover.png',bytes,{httpMetadata:{contentType:'image/png',cacheControl:'public, max-age=31536000, immutable'}});
         await env.PREVIEW_CARDS.put(key+'/card.json',JSON.stringify(card),{httpMetadata:{contentType:'application/json'}});
@@ -1746,4 +2261,4 @@ export default{
   }
 };
 </script>
-<script id="pv-undo-bridge">(()=>{let prev=document.getElementById('body-input')?.value??'';document.addEventListener('input',e=>{if(e.target.id==='body-input'&&e.isTrusted)prev=e.target.value},true);setInterval(()=>{const body=document.getElementById('body-input'),u=document.getElementById('template-undo');if(body&&u&&body.value!==prev&&u.disabled)u.disabled=false},100);document.addEventListener('click',e=>{if(e.target.id!=='template-undo')return;const body=document.getElementById('body-input');if(body.value!==prev){e.stopImmediatePropagation();body.value=prev;body.dispatchEvent(new Event('input',{bubbles:true}));e.target.disabled=true}},true)})();</script></body></html>
+</body></html>
