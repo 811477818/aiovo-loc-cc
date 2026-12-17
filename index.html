@@ -2228,7 +2228,17 @@ async function digest(meta,bytes){
 }
 function htmlFor(card,origin,id){
   const url=origin+PREFIX+'/'+id,image=url+'/cover.png',nonce=crypto.randomUUID(),title=escapeHTML(card.title),description=escapeHTML(card.description),target=escapeHTML(card.target);
-  const html=`<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>${title}</title><meta name='description' content='${description}'><meta property='og:type' content='website'><meta property='og:title' content='${title}'><meta property='og:description' content='${description}'><meta property='og:url' content='${escapeHTML(url)}'><meta property='og:image' content='${escapeHTML(image)}'><meta property='og:image:type' content='image/png'><meta property='og:image:width' content='1200'><meta property='og:image:height' content='630'><meta property='og:image:alt' content='${title}'><meta name='twitter:card' content='summary_large_image'><meta name='twitter:title' content='${title}'><meta name='twitter:description' content='${description}'><meta name='twitter:image' content='${escapeHTML(image)}'><meta name='twitter:image:alt' content='${title}'><link rel='canonical' href='${escapeHTML(url)}'><style nonce='${nonce}'>:root{color-scheme:light dark;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Neue','PingFang SC',sans-serif}body{margin:0;padding:1rem;background:Canvas;color:CanvasText}main{max-width:48rem;margin:2rem auto}img{display:block;width:100%;height:auto;border-radius:1rem}h1,p{overflow-wrap:anywhere}p{white-space:pre-wrap;line-height:1.7}a{display:inline-block;min-height:44px;box-sizing:border-box;padding:.75rem 1rem;border:1px solid currentColor;border-radius:.75rem;color:inherit}a:focus-visible{outline:3px solid Highlight;outline-offset:3px}</style></head><body><main><img src='${escapeHTML(image)}' width='1200' height='630' alt='${title}'><h1>${title}</h1><p>${description}</p><a href='${target}'>打开贺卡</a></main></body></html>`;
+  const html=`<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>${title}</title><meta name='description' content='${description}'><meta property='og:type' content='website'><meta property='og:title' content='${title}'><meta property='og:description' content='${description}'><meta property='og:url' content='${escapeHTML(url)}'><meta property='og:image' content='${escapeHTML(image)}'><meta property='og:image:type' content='image/png'><meta property='og:image:width' content='1200'><meta property='og:image:height' content='630'><meta property='og:image:alt' content='${title}'><meta name='twitter:card' content='summary_large_image'><meta name='twitter:title' content='${title}'><meta name='twitter:description' content='${description}'><meta name='twitter:image' content='${escapeHTML(image)}'><meta name='twitter:image:alt' content='${title}'><link rel='canonical' href='${escapeHTML(url)}'><style nonce='${nonce}'>:root{color-scheme:light dark;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Neue','PingFang SC',sans-serif}body{margin:0;padding:1rem;background:Canvas;color:CanvasText}main{max-width:48rem;margin:2rem auto}img{display:block;width:100%;height:auto;border-radius:1rem}h1,p{overflow-wrap:anywhere}p{white-space:pre-wrap;line-height:1.7}a{display:inline-block;min-height:44px;box-sizing:border-box;padding:.75rem 1rem;border:1px solid currentColor;border-radius:.75rem;color:inherit}a:focus-visible{outline:3px solid Highlight;outline-offset:3px}</style></head><body><main><img src='${escapeHTML(image)}' width='1200' height='630' alt='${title}'><h1>${title}</h1><p>${description}</p><a href='${target}'>打开贺卡</a></main><style id="seg8-css">
+.jy-nav{-webkit-backdrop-filter:blur(4px) saturate(1.1)!important;backdrop-filter:blur(4px) saturate(1.1)!important}
+.pv-choice,.pv-template,.pv-ritual,.pv-theme{transition-property:transform,opacity!important}
+.pv-picker,.pv-ritual-grid,.pv-template-grid,.q-chips{scroll-snap-type:x proximity!important;overscroll-behavior:contain}
+.pv-panel{content-visibility:auto;contain-intrinsic-size:auto 800px}
+.pv-panel{contain:layout style}
+canvas{max-width:100%}
+</style>
+
+
+</body></html>`;
   return {html,nonce};
 }
 export default{
@@ -2812,4 +2822,14 @@ on(D,'scroll',()=>{if(!R.classList.contains('q-scrolling'))C(R,'q-scrolling',tru
 on(window,'resize',()=>q(6),{passive:true});on(window,'pageshow',()=>q(15));fO.observe(D.body,{childList:true,subtree:true});q(15);
 })();
 </script>
+<style id="seg8-css">
+.jy-nav{-webkit-backdrop-filter:blur(4px) saturate(1.1)!important;backdrop-filter:blur(4px) saturate(1.1)!important}
+.pv-choice,.pv-template,.pv-ritual,.pv-theme{transition-property:transform,opacity!important}
+.pv-picker,.pv-ritual-grid,.pv-template-grid,.q-chips{scroll-snap-type:x proximity!important;overscroll-behavior:contain}
+.pv-panel{content-visibility:auto;contain-intrinsic-size:auto 800px}
+.pv-panel{contain:layout style}
+canvas{max-width:100%}
+</style>
+
+
 </body></html>
