@@ -2228,7 +2228,40 @@ async function digest(meta,bytes){
 }
 function htmlFor(card,origin,id){
   const url=origin+PREFIX+'/'+id,image=url+'/cover.png',nonce=crypto.randomUUID(),title=escapeHTML(card.title),description=escapeHTML(card.description),target=escapeHTML(card.target);
-  const html=`<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>${title}</title><meta name='description' content='${description}'><meta property='og:type' content='website'><meta property='og:title' content='${title}'><meta property='og:description' content='${description}'><meta property='og:url' content='${escapeHTML(url)}'><meta property='og:image' content='${escapeHTML(image)}'><meta property='og:image:type' content='image/png'><meta property='og:image:width' content='1200'><meta property='og:image:height' content='630'><meta property='og:image:alt' content='${title}'><meta name='twitter:card' content='summary_large_image'><meta name='twitter:title' content='${title}'><meta name='twitter:description' content='${description}'><meta name='twitter:image' content='${escapeHTML(image)}'><meta name='twitter:image:alt' content='${title}'><link rel='canonical' href='${escapeHTML(url)}'><style nonce='${nonce}'>:root{color-scheme:light dark;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Neue','PingFang SC',sans-serif}body{margin:0;padding:1rem;background:Canvas;color:CanvasText}main{max-width:48rem;margin:2rem auto}img{display:block;width:100%;height:auto;border-radius:1rem}h1,p{overflow-wrap:anywhere}p{white-space:pre-wrap;line-height:1.7}a{display:inline-block;min-height:44px;box-sizing:border-box;padding:.75rem 1rem;border:1px solid currentColor;border-radius:.75rem;color:inherit}a:focus-visible{outline:3px solid Highlight;outline-offset:3px}</style></head><body><main><img src='${escapeHTML(image)}' width='1200' height='630' alt='${title}'><h1>${title}</h1><p>${description}</p><a href='${target}'>打开贺卡</a></main><style id="journey-ui-css">
+  const html=`<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>${title}</title><meta name='description' content='${description}'><meta property='og:type' content='website'><meta property='og:title' content='${title}'><meta property='og:description' content='${description}'><meta property='og:url' content='${escapeHTML(url)}'><meta property='og:image' content='${escapeHTML(image)}'><meta property='og:image:type' content='image/png'><meta property='og:image:width' content='1200'><meta property='og:image:height' content='630'><meta property='og:image:alt' content='${title}'><meta name='twitter:card' content='summary_large_image'><meta name='twitter:title' content='${title}'><meta name='twitter:description' content='${description}'><meta name='twitter:image' content='${escapeHTML(image)}'><meta name='twitter:image:alt' content='${title}'><link rel='canonical' href='${escapeHTML(url)}'><style nonce='${nonce}'>:root{color-scheme:light dark;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Neue','PingFang SC',sans-serif}body{margin:0;padding:1rem;background:Canvas;color:CanvasText}main{max-width:48rem;margin:2rem auto}img{display:block;width:100%;height:auto;border-radius:1rem}h1,p{overflow-wrap:anywhere}p{white-space:pre-wrap;line-height:1.7}a{display:inline-block;min-height:44px;box-sizing:border-box;padding:.75rem 1rem;border:1px solid currentColor;border-radius:.75rem;color:inherit}a:focus-visible{outline:3px solid Highlight;outline-offset:3px}</style></head><body><main><img src='${escapeHTML(image)}' width='1200' height='630' alt='${title}'><h1>${title}</h1><p>${description}</p><a href='${target}'>打开贺卡</a></main></body></html>`;
+  return {html,nonce};
+}
+export default{
+  async fetch(request,env){
+    const u=new URL(request.url),path=u.pathname.replace(/\/$/,'');
+    if(path!==PREFIX&&!path.startsWith(PREFIX+'/'))return env.APP?env.APP.fetch(request):new Response('Not found',{status:404});
+    if(!env.PREVIEW_CARDS)return json({error:'storage-unavailable'},503);
+    if(path===PREFIX&&request.method==='POST'){
+      if(request.headers.get('Origin')!==u.origin)return json({error:'origin'},403);
+      const site=request.headers.get('Sec-Fetch-Site');if(site&&site!=='same-origin'&&site!=='none')return json({error:'origin'},403);
+      if(!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')||''))return json({error:'content-type'},415);
+      if(env.PREVIEW_AUTHORIZE){const auth=await env.PREVIEW_AUTHORIZE.fetch(new Request(new URL('/__preview/authorize',u.origin),{method:'POST',headers:{Cookie:request.headers.get('Cookie')||'',Authorization:request.headers.get('Authorization')||'',Origin:u.origin}}));if(!auth.ok)return json({error:'unauthorized'},auth.status===401?401:403)}
+      try{
+        const body=await limitedJSON(request);
+        if(typeof body.revision!=='string'||body.revision.length<1||body.revision.length>240)throw new Error('revision');
+        if(typeof body.title!=='string'||body.title.length>2000||typeof body.description!=='string'||body.description.length>20000)throw new Error('text');
+        const target=new URL(body.target);if(!/^https?:$/.test(target.protocol)||target.origin!==u.origin||target.username||target.password)throw new Error('target');if(target.pathname===PREFIX||target.pathname.startsWith(PREFIX+'/'))throw new Error('recursive-target');if(!/^#d=[^#&\s]+$/.test(target.hash)||/\.p\./.test(target.hash))throw new Error('target');
+        const bytes=pngBytes(body.image),card={revision:body.revision,title:body.title,description:body.description,target:target.href},id=await digest(card,bytes),key='cards/'+id;
+        await env.PREVIEW_CARDS.put(key+'/cover.png',bytes,{httpMetadata:{contentType:'image/png',cacheControl:'public, max-age=31536000, immutable'}});
+        await env.PREVIEW_CARDS.put(key+'/card.json',JSON.stringify(card),{httpMetadata:{contentType:'application/json'}});
+        return json({revision:body.revision,url:u.origin+PREFIX+'/'+id,imageURL:u.origin+PREFIX+'/'+id+'/cover.png'});
+      }catch(error){return json({error:error?.message==='body-too-large'?'body-too-large':'invalid-card'},error?.message==='body-too-large'?413:400)}
+    }
+    if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405,headers:{Allow:'GET, HEAD, POST'}});
+    const match=/^\/([a-f0-9]{64})(\/cover\.png)?$/.exec(path.slice(PREFIX.length));if(!match)return new Response('Not found',{status:404});
+    const id=match[1],key='cards/'+id,record=await env.PREVIEW_CARDS.get(key+'/card.json');if(!record)return new Response('Not found',{status:404});
+    if(match[2]){const image=await env.PREVIEW_CARDS.get(key+'/cover.png');if(!image)return new Response('Not found',{status:404});return new Response(request.method==='HEAD'?null:image.body,{headers:{'Content-Type':'image/png','Content-Length':String(image.size),'Cache-Control':'public, max-age=31536000, immutable','ETag':image.httpEtag,'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}})}
+    const page=htmlFor(await record.json(),u.origin,id);
+    return new Response(request.method==='HEAD'?null:page.html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'public, max-age=31536000, immutable','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; img-src 'self'; style-src 'nonce-"+page.nonce+"'; base-uri 'none'; frame-ancestors 'none'"}});
+  }
+};
+</script>
+<style id="journey-ui-css">
 :root{--jy-spring:cubic-bezier(.34,1.56,.64,1);--jy-glow:rgba(142,142,147,.24)}
 #editor,#workspace,#hero,#share-panel,.pv-source-parent{box-sizing:border-box;min-width:0;max-width:100%}
 .pv-ui.pv-panel{box-sizing:border-box;min-width:0;max-width:100%;padding:24px;border-width:.5px;border-radius:32px;box-shadow:0 8px 32px rgba(0,0,0,.06);scroll-margin-block-start:112px}
@@ -2524,37 +2557,120 @@ function install(){
 install()
 })();
 </script>
-</body></html>`;
-  return {html,nonce};
+<style id="swipe-visibility-css">
+.jy-nav.pv-ui{position:sticky!important;top:env(safe-area-inset-top,0px)!important;left:auto!important;right:auto!important;bottom:auto!important;width:100%!important;max-width:100%!important;min-width:0!important;box-sizing:border-box!important;margin:0 auto .75rem!important;transform:none!important;z-index:20}
+[data-swipe-badge]{display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:max-content;max-width:100%;margin:.35rem 0 .6rem;padding:.38rem .72rem;border:1px solid color-mix(in srgb,var(--pv-accent,#007aff) 38%,transparent);border-radius:999px;background:color-mix(in srgb,var(--pv-surface,Canvas) 88%,transparent);color:var(--pv-text,CanvasText);font:600 .78rem/1.3 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;white-space:normal;overflow-wrap:anywhere;box-shadow:0 2px 10px color-mix(in srgb,var(--pv-accent,#007aff) 12%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+@supports not ((backdrop-filter:blur(1px))){[data-swipe-badge]{background:var(--pv-surface,Canvas)}}
+.pv-swipe-arrows{position:fixed;z-index:8;pointer-events:none!important;overflow:hidden}
+.pv-swipe-arrow{position:absolute;top:50%;display:grid;place-items:center;box-sizing:border-box;width:1.65rem;height:2.15rem;border:1px solid color-mix(in srgb,var(--pv-accent,#007aff) 34%,transparent);border-radius:999px;background:color-mix(in srgb,var(--pv-surface,Canvas) 90%,transparent);color:var(--pv-accent,#007aff);font:700 1.5rem/1 system-ui,-apple-system,sans-serif;opacity:0;transform:translateY(-50%);transition:opacity .16s ease;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.pv-swipe-arrow-left{left:.2rem}.pv-swipe-arrow-right{right:.2rem}.pv-swipe-arrow.on{opacity:.94}
+.pv-panel .pv-choice[aria-pressed="true"]{position:relative;z-index:1;transform:scale(1.025);box-shadow:0 0 0 2px color-mix(in srgb,var(--pv-accent,#007aff) 38%,transparent),0 5px 16px color-mix(in srgb,var(--pv-accent,#007aff) 18%,transparent)}
+.pv-panel .pv-choice:focus-visible{outline:2px solid var(--pv-accent,#007aff);outline-offset:3px;z-index:2}
+@media(prefers-reduced-motion:reduce){.pv-swipe-arrow,.pv-panel .pv-choice[aria-pressed="true"]{transition:none!important}.pv-panel .pv-choice[aria-pressed="true"]{transform:none}}
+</style>
+<script id="swipe-visibility-js">
+(()=>{'use strict';
+const key='__pvSwipeVisibilityV2';if(window[key])return;
+const guard=window[key]={pending:true},railSel='.pv-grid,.pv-ritual-grid,.pv-template-grid,.pv-chips,.jy-rail';
+let active=false,states=new Map(),mo,ro,io,mq,timer=0,pending=null,userMoved=window.scrollY>0,nudgeUsed=false,rtlMode='negative',localeZh=true;
+const setText=(e,v)=>{if(e&&e.textContent!==v)e.textContent=v};
+function modeFrom(s){if(/\bEN\b|\bEnglish\b/i.test(s))return'zh';if(/\p{Script=Han}/u.test(s))return'en';return''}
+function getLangButton(){
+ const b=document.getElementById('ui-language');
+ if(b){const t=(b.textContent||'').trim();if(/^EN$|^English$/i.test(t))return'zh';if(/\p{Script=Han}/u.test(t))return'en'}
+ for(const e of document.querySelectorAll('button,[role="button"],a')){const t=(e.textContent||'').trim();if(/^EN$|^English$/i.test(t))return'zh';if(t==='中文'||t==='简体'||t==='繁體')return'en'}
+ return''
 }
-export default{
-  async fetch(request,env){
-    const u=new URL(request.url),path=u.pathname.replace(/\/$/,'');
-    if(path!==PREFIX&&!path.startsWith(PREFIX+'/'))return env.APP?env.APP.fetch(request):new Response('Not found',{status:404});
-    if(!env.PREVIEW_CARDS)return json({error:'storage-unavailable'},503);
-    if(path===PREFIX&&request.method==='POST'){
-      if(request.headers.get('Origin')!==u.origin)return json({error:'origin'},403);
-      const site=request.headers.get('Sec-Fetch-Site');if(site&&site!=='same-origin'&&site!=='none')return json({error:'origin'},403);
-      if(!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')||''))return json({error:'content-type'},415);
-      if(env.PREVIEW_AUTHORIZE){const auth=await env.PREVIEW_AUTHORIZE.fetch(new Request(new URL('/__preview/authorize',u.origin),{method:'POST',headers:{Cookie:request.headers.get('Cookie')||'',Authorization:request.headers.get('Authorization')||'',Origin:u.origin}}));if(!auth.ok)return json({error:'unauthorized'},auth.status===401?401:403)}
-      try{
-        const body=await limitedJSON(request);
-        if(typeof body.revision!=='string'||body.revision.length<1||body.revision.length>240)throw new Error('revision');
-        if(typeof body.title!=='string'||body.title.length>2000||typeof body.description!=='string'||body.description.length>20000)throw new Error('text');
-        const target=new URL(body.target);if(!/^https?:$/.test(target.protocol)||target.origin!==u.origin||target.username||target.password)throw new Error('target');if(target.pathname===PREFIX||target.pathname.startsWith(PREFIX+'/'))throw new Error('recursive-target');if(!/^#d=[^#&\s]+$/.test(target.hash)||/\.p\./.test(target.hash))throw new Error('target');
-        const bytes=pngBytes(body.image),card={revision:body.revision,title:body.title,description:body.description,target:target.href},id=await digest(card,bytes),key='cards/'+id;
-        await env.PREVIEW_CARDS.put(key+'/cover.png',bytes,{httpMetadata:{contentType:'image/png',cacheControl:'public, max-age=31536000, immutable'}});
-        await env.PREVIEW_CARDS.put(key+'/card.json',JSON.stringify(card),{httpMetadata:{contentType:'application/json'}});
-        return json({revision:body.revision,url:u.origin+PREFIX+'/'+id,imageURL:u.origin+PREFIX+'/'+id+'/cover.png'});
-      }catch(error){return json({error:error?.message==='body-too-large'?'body-too-large':'invalid-card'},error?.message==='body-too-large'?413:400)}
-    }
-    if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405,headers:{Allow:'GET, HEAD, POST'}});
-    const match=/^\/([a-f0-9]{64})(\/cover\.png)?$/.exec(path.slice(PREFIX.length));if(!match)return new Response('Not found',{status:404});
-    const id=match[1],key='cards/'+id,record=await env.PREVIEW_CARDS.get(key+'/card.json');if(!record)return new Response('Not found',{status:404});
-    if(match[2]){const image=await env.PREVIEW_CARDS.get(key+'/cover.png');if(!image)return new Response('Not found',{status:404});return new Response(request.method==='HEAD'?null:image.body,{headers:{'Content-Type':'image/png','Content-Length':String(image.size),'Cache-Control':'public, max-age=31536000, immutable','ETag':image.httpEtag,'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}})}
-    const page=htmlFor(await record.json(),u.origin,id);
-    return new Response(request.method==='HEAD'?null:page.html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'public, max-age=31536000, immutable','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; img-src 'self'; style-src 'nonce-"+page.nonce+"'; base-uri 'none'; frame-ancestors 'none'"}});
-  }
-};
+function syncLocale(){
+ const m=getLangButton();if(m)localeZh=m==='zh';
+ const nav=document.querySelector('.jy-nav.pv-ui,.jy-nav');
+ if(nav){const labels=localeZh?['写心意','挑纸与光','装好送出']:['Write a note','Choose paper & light','Pack and send'];[...nav.querySelectorAll('.jy-nav-label')].slice(0,3).forEach((e,i)=>setText(e,labels[i]))}
+ const badgeText=localeZh?'← 左右滑动浏览 →':'← Swipe to browse →';
+ document.querySelectorAll('.pv-swipe-badge-owned[data-swipe-badge]').forEach(e=>setText(e,badgeText))
+ const scenes=localeZh?['写下心意','挑一张纸','安排相遇','留一束光','借一句好话','署上名字','把信装好','送到手中']:['Write your note','Choose a paper','Plan the moment','Choose a glow','Choose a phrase','Add your name','Prepare the card','Send it'];
+ document.querySelectorAll('.jy-scene').forEach(e=>{const m=/^(\d+)/.exec(e.textContent.trim());if(m){const i=+m[1]-1;if(scenes[i])setText(e,m[1]+' · '+scenes[i])}})
+}
+function modeRTL(){
+ const a=document.createElement('div'),b=document.createElement('div');a.dir='rtl';a.style.cssText='position:absolute;left:-9999px;width:4px;height:2px;overflow:scroll;visibility:hidden';b.style.cssText='width:8px;height:1px';a.append(b);(document.body||document.documentElement).append(a);
+ let m=a.scrollLeft>0?'default':'negative';if(m==='negative'){a.scrollLeft=1;if(a.scrollLeft===1)m='reverse'}a.remove();return m
+}
+const maxX=e=>Math.max(0,e.scrollWidth-e.clientWidth);
+function physicalX(e){const max=maxX(e),raw=e.scrollLeft;if(getComputedStyle(e).direction!=='rtl')return Math.max(0,Math.min(max,raw));return Math.max(0,Math.min(max,rtlMode==='default'?raw:rtlMode==='reverse'?max-raw:max+raw))}
+function rawX(e,x){const max=maxX(e);x=Math.max(0,Math.min(max,x));return getComputedStyle(e).direction!=='rtl'?x:rtlMode==='default'?x:rtlMode==='reverse'?max-x:x-max}
+function setX(e,x){const s=e.style,v=s.getPropertyValue('scroll-behavior'),p=s.getPropertyPriority('scroll-behavior');s.setProperty('scroll-behavior','auto','important');e.scrollLeft=x;if(v)s.setProperty('scroll-behavior',v,p);else s.removeProperty('scroll-behavior')}
+function settle(restore){const p=pending;if(!p)return;clearTimeout(p.timer);pending=null;if(restore&&p.el.isConnected&&Math.abs(p.el.scrollLeft-p.to)<1)setX(p.el,p.from)}
+function markUser(){userMoved=true;settle(false)}
+function put(s,k,v){if(s.overlay.style[k]!==v)s.overlay.style[k]=v}
+function update(s){
+ const e=s.el,r=e.getBoundingClientRect(),x=physicalX(e),max=maxX(e),o=s.overlay;
+ put(s,'left',r.left+'px');put(s,'top',r.top+'px');put(s,'width',r.width+'px');put(s,'height',r.height+'px');
+ put(s,'display',r.width&&r.height&&r.bottom>0&&r.top<innerHeight&&r.right>0&&r.left<innerWidth?'block':'none');
+ s.left.classList.toggle('on',x>2);s.right.classList.toggle('on',x<max-2)
+}
+function onTrackScroll(e){const p=pending;if(p&&p.el===e&&Math.abs(e.scrollLeft-p.to)<1)return;if(p)settle(false);userMoved=true;const s=states.get(e);if(s)update(s)}
+function removeTrack(s){
+ const e=s.el;e.removeEventListener('scroll',s.onScroll);ro?.unobserve?.(e);io?.unobserve?.(e);s.overlay.remove();if(!s.hadClass)e.classList.remove('pv-swipe-track');states.delete(e)
+}
+function initTrack(e){
+ if(states.has(e))return;
+ const hadClass=e.classList.contains('pv-swipe-track');e.classList.add('pv-swipe-track');
+ const o=document.createElement('div'),l=document.createElement('span'),r=document.createElement('span');o.className='pv-swipe-arrows';o.setAttribute('aria-hidden','true');l.className='pv-swipe-arrow pv-swipe-arrow-left';l.textContent='‹';r.className='pv-swipe-arrow pv-swipe-arrow-right';r.textContent='›';o.append(l,r);(document.body||document.documentElement).append(o);
+ const s={el:e,overlay:o,left:l,right:r,hadClass,onScroll:null};s.onScroll=()=>onTrackScroll(e);states.set(e,s);e.addEventListener('scroll',s.onScroll,{passive:true});ro?.observe(e);if(io&&!nudgeUsed)io.observe(e);update(s)
+}
+function addBadge(panel,track){
+ if([...panel.querySelectorAll('[data-swipe-badge]')].some(x=>x.closest('.pv-panel')===panel))return;
+ const b=document.createElement('div');b.dataset.swipeBadge='';b.className='pv-swipe-badge-owned';b.setAttribute('aria-hidden','true');b.textContent=localeZh?'← 左右滑动浏览 →':'← Swipe to browse →';
+ const title=panel.querySelector('.pv-panel-title,.pv-panel-heading,.pv-heading,.pv-panel-header,.pv-title,h2,h3,h4');let anchor=title;
+ if(title&&title.parentElement&&title.parentElement!==panel&&/flex|grid/.test(getComputedStyle(title.parentElement).display))anchor=title.parentElement;
+ if(anchor?.parentNode)anchor.after(b);else track.before(b)
+}
+function scan(){
+ if(!active)return;syncLocale();const wanted=new Set();
+ for(const panel of document.querySelectorAll('.pv-panel')){
+  let first=null;
+  for(const e of panel.querySelectorAll(railSel)){if(e.closest('.pv-panel')!==panel)continue;const x=getComputedStyle(e).overflowX;if(e.scrollWidth>e.clientWidth+1&&/^(auto|scroll|overlay)$/.test(x)){wanted.add(e);initTrack(e);if(!first)first=e}}
+  if(first)addBadge(panel,first);else panel.querySelector('.pv-swipe-badge-owned')?.remove()
+ }
+ for(const [e,s] of states)if(!wanted.has(e))removeTrack(s);
+ states.forEach(update)
+}
+function schedule(){clearTimeout(timer);timer=setTimeout(()=>{timer=0;scan()},45)}
+function viewChange(){states.forEach(update)}
+function anyScroll(e){if(pending&&e.target===pending.el&&Math.abs(pending.el.scrollLeft-pending.to)<1)return;markUser()}
+function motionChange(e){if(e.matches)settle(true)}
+function nudge(entries){
+ for(const a of entries){
+  const e=a.target;if(!a.isIntersecting||nudgeUsed||!states.has(e))continue;
+  if(userMoved||window.scrollY>1||!e.isConnected||window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)continue;
+  let hover=false;try{hover=e.matches(':hover')}catch(_){}if(hover||e.contains(document.activeElement)||document.activeElement===e)continue;
+  const pos=physicalX(e);if(pos>2)continue;const to=rawX(e,Math.min(maxX(e),pos+48)),from=e.scrollLeft;if(Math.abs(to-from)<1)continue;
+  pending={el:e,from,to,timer:0};setX(e,to);if(Math.abs(e.scrollLeft-from)<1){pending=null;continue}
+  nudgeUsed=true;io?.disconnect();pending.timer=setTimeout(()=>settle(true),760);break
+ }
+}
+function ownOverlay(t){const e=t.nodeType===1?t:t.parentElement;return!!e?.closest('.pv-swipe-arrows')}
+function teardown(){
+ if(!active)return;active=false;settle(true);clearTimeout(timer);mo?.disconnect();ro?.disconnect();io?.disconnect();
+ if(mq?.removeEventListener)mq.removeEventListener('change',motionChange);else mq?.removeListener?.(motionChange);
+ for(const t of ['pointerdown','touchstart','wheel','keydown'])document.removeEventListener(t,markUser,true);
+ document.removeEventListener('scroll',anyScroll,true);window.removeEventListener('scroll',viewChange,true);window.removeEventListener('resize',viewChange);
+ for(const s of [...states.values()])removeTrack(s);states.clear()
+}
+function boot(){
+ if(active)return true;if(!document.documentElement)return false;active=true;
+ try{
+  rtlMode=modeRTL();ro=window.ResizeObserver?new window.ResizeObserver(()=>{scan();viewChange()}):null;io=window.IntersectionObserver?new window.IntersectionObserver(nudge,{threshold:.15}):null;
+  mo=window.MutationObserver?new window.MutationObserver(rs=>{if(rs.some(r=>!ownOverlay(r.target)))schedule()}):null;
+  mo?.observe(document.documentElement,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['open','class','style','dir']});
+  mq=window.matchMedia?.('(prefers-reduced-motion: reduce)');if(mq?.addEventListener)mq.addEventListener('change',motionChange);else mq?.addListener?.(motionChange);
+  for(const t of ['pointerdown','touchstart','wheel','keydown'])document.addEventListener(t,markUser,{capture:true,passive:true});
+  document.addEventListener('scroll',anyScroll,{capture:true,passive:true});window.addEventListener('scroll',viewChange,true);window.addEventListener('resize',viewChange,{passive:true});
+  guard.pending=false;guard.active=true;scan();return true
+ }catch(_){teardown();return false}
+}
+function start(){if(!boot()&&window[key]===guard)delete window[key]}
+window.addEventListener('pagehide',teardown);window.addEventListener('pageshow',e=>{if(e.persisted)boot()});
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start,{once:true});else start()
+})();
 </script>
 </body></html>
