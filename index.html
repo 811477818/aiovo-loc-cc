@@ -1900,7 +1900,8 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
       if(pseudo)return {style:out,content:style.content};to.setAttribute('style',out);
       for(const key of [...to.style]){const value=to.style.getPropertyValue(key);if(value.includes('url('))job(inlineCSS(value,signal,cache,idMap).then(v=>to.style.setProperty(key,v)))}
     }
-    function walk(n){
+    let walkCount=0,chunkStart=performance.now();
+    async function walk(n){if(++walkCount%4===0&&performance.now()-chunkStart>4){await new Promise(r=>setTimeout(r,0));chunkStart=performance.now()}
       if(n.nodeType===Node.TEXT_NODE)return document.createTextNode(n.nodeValue||'');
       if(!(n instanceof Element)||n.matches('script,iframe,object,embed,noscript,link,style,[data-pv-owned]'))return null;
       let clone;
@@ -1912,11 +1913,11 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
       if(n.id)clone.id=idMap.get(n.id)||prefix+(++sequence);copyStyle(n,clone);
       if(n instanceof HTMLImageElement){const src=n.currentSrc||n.src;if(src){clone.setAttribute('src',src);job(resourceData(src,signal,cache).then(v=>clone.setAttribute('src',v)))}}
       for(const name of ['href','xlink:href']){const href=clone.getAttribute(name);if(!href)continue;if(clone instanceof HTMLAnchorElement)clone.removeAttribute(name);else if(href.startsWith('#')&&idMap.has(href.slice(1)))clone.setAttribute(name,'#'+idMap.get(href.slice(1)));else if(!href.startsWith('#'))errors.push(new Error('external-svg-reference'))}
-      if(!(n instanceof HTMLCanvasElement)&&!(n instanceof HTMLVideoElement)&&!n.matches('input,textarea,select'))for(const child of n.childNodes){const c=walk(child);if(c)clone.append(c)}
-      if(n.namespaceURI==='http://www.w3.org/1999/xhtml'&&!n.matches('img,canvas,video,input,textarea,select'))for(const pseudo of ['::before','::after']){const p=copyStyle(n,null,pseudo);if(!p.content||p.content==='none'||p.content==='normal')continue;if(!clone.id)clone.id=prefix+(++sequence);job(inlineCSS(p.style+'content:'+p.content+';',signal,cache,idMap).then(css=>rules.push('#'+clone.id+pseudo+'{'+css+'}')))}
+      if(!(n instanceof HTMLCanvasElement)&&!(n instanceof HTMLVideoElement)&&!n.matches('input,textarea,select'))for(const child of n.childNodes){const c=await walk(child);if(c)clone.append(c)}
+      if(n.namespaceURI==='http://www.w3.org/1999/xhtml'&&!n.matches('img,canvas,video,input,textarea,select'))for(const pseudo of ['::before','::after']){const pc=getComputedStyle(n,pseudo).content;if(!pc||pc==='none'||pc==='normal')continue;const p=copyStyle(n,null,pseudo);if(!clone.id)clone.id=prefix+(++sequence);job(inlineCSS(p.style+'content:'+p.content+';',signal,cache,idMap).then(css=>rules.push('#'+clone.id+pseudo+'{'+css+'}')))}
       return clone;
     }
-    const clone=walk(element);if(!clone)throw new Error('cover-empty');
+    const clone=await walk(element);if(!clone)throw new Error('cover-empty');
     Object.assign(clone.style,{position:'relative',inset:'auto',margin:'0',width:width+'px',height:height+'px',boxSizing:'border-box',transform:'none',translate:'none',rotate:'none',scale:'none'});clone.setAttribute('inert','');clone.setAttribute('aria-hidden','true');
     const fonts=[];function fontRules(items){for(const r of items){if(r.type===CSSRule.FONT_FACE_RULE)fonts.push(r.cssText);else if(r.cssRules)fontRules(r.cssRules)}}
     for(const sheet of document.styleSheets)try{fontRules(sheet.cssRules)}catch{}
@@ -1943,7 +1944,8 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
   function fitCover(){if(!ui?.capture)return;const c=ui.capture,w=ui.figure.clientWidth,h=ui.figure.clientHeight,k=Math.min(w/c.width,h/c.height);Object.assign(ui.surface.style,{width:c.width+'px',height:c.height+'px',transform:'translate('+(w-c.width*k)/2+'px,'+(h-c.height*k)/2+'px) scale('+k+')'})}
   function animatePreview(){if(!allowed()||!originalAnimate||!ui?.surface.firstChild)return;ui.surface.getAnimations?.().forEach(a=>a.cancel());originalAnimate.call(ui.surface,[{opacity:.65},{opacity:1}],{duration:180,easing:'ease-out'})}
   function nextFrame(signal){return new Promise((resolve,reject)=>{check(signal);let ticket;const stop=()=>{nativeCAF(ticket);reject(abortError())};signal?.addEventListener('abort',stop,{once:true});ticket=nativeRAF(()=>{signal?.removeEventListener('abort',stop);try{check(signal);resolve()}catch(error){reject(error)}})})}
-  function scheduleCapture(){clearTimeout(captureTimer);if(!dead&&!document.hidden)captureTimer=setTimeout(()=>ensureSnapshot().catch(()=>{}),140)}
+  function scheduleCapture(){clearTimeout(captureTimer);if(dead||document.hidden)return;captureTimer=setTimeout(()=>{captureTimer=0;const run=()=>{if(!dead&&!document.hidden)ensureSnapshot().catch(()=>{})};if(window.requestIdleCallback)requestIdleCallback(run,{timeout:2500});else run()},1200)}
+  for(const t of ['pointerdown','touchstart','keydown','wheel'])document.addEventListener(t,()=>{if(captureTimer)scheduleCapture()},{capture:true,passive:true});
   function ensureSnapshot(){
     if(snapshot?.revision===revision&&!coverDirty)return Promise.resolve(snapshot);if(capturePromise)return capturePromise;
     const rev=revision,state=current,token=++captureId,controller=new AbortController();captureController?.abort();captureController=controller;const signal=controller.signal;
@@ -1952,7 +1954,7 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
       if(!state)throw new Error('state-empty');
       const rendered=nativeUpdate(()=>adapter.whenRendered?.({revision:rev,state:state.hostState,signal}));staticPaint();await rendered;verify();await document.fonts?.ready;verify();await nextFrame(signal);await nextFrame(signal);
       const element=adapter.getCoverElement?.(state.hostState)||stage?.querySelector('[data-preview-cover]')||stage;if(!(element instanceof Element)||!element.isConnected)throw new Error('cover-missing');
-      const capture=await buildClone(element,signal);flush();verify();ui.capture=capture;ui.surface.replaceChildren(capture.clone);ui.coverEmpty.hidden=true;fitCover();animatePreview();
+      const capture=await buildClone(element,signal);flush();verify();ui.capture=capture;if(!ui.surface.querySelector('.q-stage'))ui.surface.replaceChildren(capture.clone);ui.coverEmpty.hidden=true;fitCover();animatePreview();
       let blob;
       if(typeof adapter.exportCover==='function')blob=await normalizePNG(await adapter.exportCover({element,state:state.hostState,revision:rev,width:1200,height:630,signal}),signal,capture.background);
       else if(element instanceof HTMLCanvasElement)blob=await normalizePNG(await canvasBlob(element),signal,capture.background);
@@ -2228,7 +2230,7 @@ async function digest(meta,bytes){
 }
 function htmlFor(card,origin,id){
   const url=origin+PREFIX+'/'+id,image=url+'/cover.png',nonce=crypto.randomUUID(),title=escapeHTML(card.title),description=escapeHTML(card.description),target=escapeHTML(card.target);
-  const html=`<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>${title}</title><meta name='description' content='${description}'><meta property='og:type' content='website'><meta property='og:title' content='${title}'><meta property='og:description' content='${description}'><meta property='og:url' content='${escapeHTML(url)}'><meta property='og:image' content='${escapeHTML(image)}'><meta property='og:image:type' content='image/png'><meta property='og:image:width' content='1200'><meta property='og:image:height' content='630'><meta property='og:image:alt' content='${title}'><meta name='twitter:card' content='summary_large_image'><meta name='twitter:title' content='${title}'><meta name='twitter:description' content='${description}'><meta name='twitter:image' content='${escapeHTML(image)}'><meta name='twitter:image:alt' content='${title}'><link rel='canonical' href='${escapeHTML(url)}'><style nonce='${nonce}'>:root{color-scheme:light dark;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Neue','PingFang SC',sans-serif}body{margin:0;padding:1rem;background:Canvas;color:CanvasText}main{max-width:48rem;margin:2rem auto}img{display:block;width:100%;height:auto;border-radius:1rem}h1,p{overflow-wrap:anywhere}p{white-space:pre-wrap;line-height:1.7}a{display:inline-block;min-height:44px;box-sizing:border-box;padding:.75rem 1rem;border:1px solid currentColor;border-radius:.75rem;color:inherit}a:focus-visible{outline:3px solid Highlight;outline-offset:3px}</style></head><body><main><img src='${escapeHTML(image)}' width='1200' height='630' alt='${title}'><h1>${title}</h1><p>${description}</p><a href='${target}'>打开贺卡</a></main><style id="seg8-css">
+  const html=`<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>${title}</title><meta name='description' content='${description}'><meta property='og:type' content='website'><meta property='og:title' content='${title}'><meta property='og:description' content='${description}'><meta property='og:url' content='${escapeHTML(url)}'><meta property='og:image' content='${escapeHTML(image)}'><meta property='og:image:type' content='image/png'><meta property='og:image:width' content='1200'><meta property='og:image:height' content='630'><meta property='og:image:alt' content='${title}'><meta name='twitter:card' content='summary_large_image'><meta name='twitter:title' content='${title}'><meta name='twitter:description' content='${description}'><meta name='twitter:image' content='${escapeHTML(image)}'><meta name='twitter:image:alt' content='${title}'><link rel='canonical' href='${escapeHTML(url)}'><style nonce='${nonce}'>:root{color-scheme:light dark;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Neue','PingFang SC',sans-serif}body{margin:0;padding:1rem;background:Canvas;color:CanvasText}main{max-width:48rem;margin:2rem auto}img{display:block;width:100%;height:auto;border-radius:1rem}h1,p{overflow-wrap:anywhere}p{white-space:pre-wrap;line-height:1.7}a{display:inline-block;min-height:44px;box-sizing:border-box;padding:.75rem 1rem;border:1px solid currentColor;border-radius:.75rem;color:inherit}a:focus-visible{outline:3px solid Highlight;outline-offset:3px}</style></head><body><main><img src='${escapeHTML(image)}' width='1200' height='630' alt='${title}'><h1>${title}</h1><p>${description}</p><a href='${target}'>打开贺卡</a></main><style id="seg9-css">
 .jy-nav{-webkit-backdrop-filter:blur(4px) saturate(1.1)!important;backdrop-filter:blur(4px) saturate(1.1)!important}
 .pv-choice,.pv-template,.pv-ritual,.pv-theme{transition-property:transform,opacity!important}
 .pv-picker,.pv-ritual-grid,.pv-template-grid,.q-chips{scroll-snap-type:x proximity!important;overscroll-behavior:contain}
@@ -2721,7 +2723,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
  const notes=new Map(),hooks=new Map();
  function note(e,k,v){if(e.hasAttribute(k))return;e.setAttribute(k,v);if(!notes.has(e))notes.set(e,new Map());notes.get(e).set(k,v);}
  function cleanNotes(all){for(const[e,attrs]of notes)if(all||!e.isConnected){for(const[k,v]of attrs)if(e.getAttribute(k)===v)e.removeAttribute(k);notes.delete(e);}}
- function schedule(){if(!live||queued)return;queued=true;queueMicrotask(()=>{queued=false;if(live)scan();});}
+ let scanTimer=0;function schedule(){if(!live)return;clearTimeout(scanTimer);scanTimer=setTimeout(()=>{scanTimer=0;if(live)scan();},200);}
  const mo=new MutationObserver(schedule);
  const options={subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['id','class','checked','aria-pressed','aria-selected','data-selected','data-theme','data-color-scheme','hidden','open']};
  function animations(){return typeof document.getAnimations==='function'?document.getAnimations().filter(a=>inside(a.effect&&a.effect.target)):[];}
@@ -2822,7 +2824,7 @@ on(D,'scroll',()=>{if(!R.classList.contains('q-scrolling'))C(R,'q-scrolling',tru
 on(window,'resize',()=>q(6),{passive:true});on(window,'pageshow',()=>q(15));fO.observe(D.body,{childList:true,subtree:true});q(15);
 })();
 </script>
-<style id="seg8-css">
+<style id="seg9-css">
 .jy-nav{-webkit-backdrop-filter:blur(4px) saturate(1.1)!important;backdrop-filter:blur(4px) saturate(1.1)!important}
 .pv-choice,.pv-template,.pv-ritual,.pv-theme{transition-property:transform,opacity!important}
 .pv-picker,.pv-ritual-grid,.pv-template-grid,.q-chips{scroll-snap-type:x proximity!important;overscroll-behavior:contain}
