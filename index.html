@@ -1,10 +1,10 @@
 <!doctype html>
 <!--
-Aiovo · 纸间心意 · 单文件候选版 · R4 内容交付合同
-交付 = canonical 入口链接（不含卡片内容）+ 用户主动导出的自包含卡片文件（.aiovo-card.json，format/version 严格 schema + SHA-256 完整性，导入校验后提交）。PNG 只作视觉成品。旧版 #d= 链接只读兼容、无自动到期，新生成不再把内容放进 URL；历史 PIN 保护内容明确拒绝恢复/迁移，本版不实现 PIN 加密、不承诺文件保密。
+Aiovo · 纸间心意 · 单文件候选版 · 协议 v1
+本文件以用户提供的现站源码作为兼容依据。canonical 保留旧版字段顺序及省略默认值规则；CRC32 覆盖未压缩 JSON；PIN 加密整个 CRC32+内容 packet。
 来源：用户提供的 Aiovo v1 协议、输入校验与 QR 实现；其余界面、纸构、交互、音序与绘图在本文件中实现。
 灵感：annnguyentt/interactive-greeting-card-skill（MIT）；freedom13728/birthday-gift（MIT）。仅参考交互原理，未引入这两个仓库的源码、素材、字体或音频，未使用参考商业站素材。
-验证状态：R4 中间候选，未部署；本地 headless 回归证据见 r4-08-evidence-package-20261218.md（最高 E2，非真机）；不声明部署或验收通过。
+验证状态：候选代码，未进行浏览器执行、旧链金样回归、独立扫码、实体手机、微信、字节数或性能实测。页脚附验证项目；不声明部署或验收通过。
 
 MIT License
 Copyright (c) 2026 Aiovo
@@ -31,7 +31,7 @@ SOFTWARE.
 <meta name='color-scheme' content='light dark'>
 <meta name='referrer' content='no-referrer'>
 <meta http-equiv='Content-Security-Policy' content='default-src &#39;none&#39;; script-src &#39;unsafe-inline&#39;; style-src &#39;unsafe-inline&#39;; img-src data: blob:; connect-src &#39;none&#39;; font-src &#39;none&#39;; media-src &#39;none&#39;; object-src &#39;none&#39;; frame-src &#39;none&#39;; child-src &#39;none&#39;; worker-src &#39;none&#39;; manifest-src &#39;none&#39;; base-uri &#39;none&#39;; form-action &#39;none&#39;'>
-<meta name='description' content='Aiovo · 纸间心意。拆一枚蜡封，翻一张真卡，把认真写下的话轻轻送到。无需账号；入口链接不含卡片内容，完整卡片保存在你导出的卡片文件中。'>
+<meta name='description' content='Aiovo · 纸间心意。拆一枚蜡封，翻一张真卡，把认真写下的话轻轻送到。无需账号，内容留在链接中。'>
 <meta property='og:site_name' content='Aiovo · 纸间心意'>
 <meta property='og:title' content='Aiovo · 纸间心意'>
 <meta property='og:description' content='一件有重量、有折痕、有光线的纸上礼物。'>
@@ -65,7 +65,7 @@ dialog{width:min(660px,calc(100% - 28px));max-height:calc(100vh - 32px);max-heig
 <button id='brand' class='brand' type='button' aria-label='Aiovo · 纸间心意'>
 <svg viewBox='0 0 44 44' fill='none' aria-hidden='true'><rect x='1' y='1' width='42' height='42' rx='13' fill='#EEE7D9' stroke='#C9BDA8'/><path d='M10 15h24v18H10z' fill='#F9F5EB' stroke='#78654D'/><path d='m10 15 12 10 12-10' stroke='#78654D'/><circle cx='22' cy='25' r='4' fill='#985548'/></svg>
 <span><strong>Aiovo</strong><small data-i18n='brandSub'>纸间心意</small></span></button>
-<div class='header-tools'><button id='migration-open' type='button' class='quiet' data-i18n='migrate'>迁移旧链接</button><button id='ui-mode' type='button' class='icon' aria-label='切换深浅界面 / Toggle interface appearance'>◐</button><button id='ui-language' type='button' class='quiet' aria-label='Switch interface language'>EN</button></div>
+<div class='header-tools'><button id='migration-open' type='button' class='quiet' data-i18n='migrate'>迁移链接</button><button id='ui-mode' type='button' class='icon' aria-label='切换深浅界面 / Toggle interface appearance'>◐</button><button id='ui-language' type='button' class='quiet' aria-label='Switch interface language'>EN</button></div>
 </header>
 <main class='shell'>
 <div class='hero' id='hero'><p class='eyebrow'>PAPER. LIGHT. A LITTLE CARE.</p><h1 data-i18n='intro'>把心意，轻轻展开。</h1><p data-i18n='introSub'>有些话，值得慢一点送到。选一张纸，写下你的心意，让对方亲手拆开。</p></div>
@@ -73,14 +73,14 @@ dialog{width:min(660px,calc(100% - 28px));max-height:calc(100vh - 32px);max-heig
 <div class='workspace' id='workspace'>
 <section class='editor' id='editor' aria-label='制作卡片 / Card editor'>
 <form id='card-form' autocomplete='off' novalidate>
-<div><div class='section-title'><span>01</span><h2 data-i18n='write'>写下心意</h2></div><p class='small privacy-note' data-i18n='privacy'>请用昵称或非敏感称谓。勿填手机号、住址、证件、账号、密码或验证码。入口链接不含卡片内容；完整卡片保存在你导出的卡片文件中，持有文件的人可读取。</p></div>
+<div><div class='section-title'><span>01</span><h2 data-i18n='write'>写下心意</h2></div><p class='small privacy-note' data-i18n='privacy'>请用昵称或非敏感称谓。勿填手机号、住址、证件、账号、密码或验证码。持有分享链接的人可查看卡片内容。</p></div>
 <div class='two'><label><span data-i18n='to'>称呼</span><input id='to-input' type='text' autocomplete='off' spellcheck='false' aria-describedby='to-count'><span id='to-count' class='count'></span></label><label><span data-i18n='from'>署名</span><input id='from-input' type='text' autocomplete='off' spellcheck='false' aria-describedby='from-count'><span id='from-count' class='count'></span></label></div>
 <label><span data-i18n='body'>想说的话</span><textarea id='body-input' class='body-input' rows='7' spellcheck='false' autocomplete='off' aria-describedby='body-count'></textarea><span class='count' id='body-count'></span></label>
 <div class='section-rule stack'><div class='section-title'><span>02</span><h2 data-i18n='style'>挑选纸与光</h2></div><div class='two'><label><span data-i18n='theme'>卡片主题</span><select id='theme-input'></select></label><label><span data-i18n='ritual'>开场仪式</span><select id='ritual-input'></select></label></div><p class='small' id='recommendation'></p><div class='two'><label><span data-i18n='atmosphere'>纸间氛围</span><select id='atmosphere-input'></select></label><label><span data-i18n='cardLanguage'>卡片语言</span><select id='card-language'><option value='zh'>简体中文</option><option value='en'>English</option></select></label></div><p class='small' data-i18n='languageNote'>卡片语言决定题字与彩蛋。右上角的语言按钮只切换工具界面。</p></div>
 <details class='section-rule'><summary data-i18n='templates'>38 组双语文案</summary><div class='stack'><p class='small' data-i18n='templateNote'>只替换正文，保留称呼与署名。原有 30 组，加上婚礼、毕业各 4 组。</p><label><span data-i18n='templatePick'>选择文案</span><select id='template-input'></select></label><label><span data-i18n='templateLanguage'>正文语言</span><select id='template-language'><option value='' data-i18n='chooseLanguage'>请选择</option><option value='zh'>中文</option><option value='en'>English</option></select></label><div class='row'><button id='template-apply' type='button' data-i18n='useTemplate' disabled>使用文案</button><button id='template-undo' type='button' data-i18n='undo' disabled>撤销替换</button></div></div></details>
-<div class='section-rule stack'><div class='section-title'><span>03</span><h2 data-i18n='sealShare'>装好，送给对方</h2></div><p class='small' data-i18n='fileIntro'>入口链接只打开制作页，不含卡片内容。完整卡片请导出为卡片文件，与入口链接一起发送；对方在入口页导入文件即可恢复。文件含完整内容，持有者可读取，只校验完整性、不加密保密。</p><div class='row'><button id='export-file' type='button' data-i18n='exportFile'>导出卡片文件</button><button id='import-file' type='button' data-i18n='importFile'>导入卡片文件</button></div><input id='import-input' type='file' accept='.aiovo-card.json,application/json' hidden data-preview-ignore-state aria-label='导入卡片文件 / Import card file'><p class='small' id='file-status' role='status' aria-live='polite'></p><label class='check'><input id='public-theme' type='checkbox'><span data-i18n='publicTheme'>在公开 query 中附带主题 ID</span></label><p class='small' data-i18n='publicNote'>默认关闭。仅主动选择的主题 ID 会出现在入口链接中；称呼、正文、署名只保存在卡片文件中，不进入链接。</p></div>
+<div class='section-rule stack'><div class='section-title'><span>03</span><h2 data-i18n='sealShare'>装好，送给对方</h2></div><label class='check'><input id='pin-enabled' type='checkbox'><span data-i18n='pinSwitch'>用 PIN 封好链接</span></label><p class='small' id='pin-warning' data-i18n='pinWarning'>短 PIN 只防随手查看，不能抵抗离线穷举。PIN 请通过另一渠道发送，不会进入链接或被本站保存。</p><label><span data-i18n='pinLabel'>PIN · 6—12 位 ASCII 数字</span><input id='pin-input' type='password' inputmode='numeric' autocomplete='off' spellcheck='false' pattern='[0-9]{6,12}' aria-describedby='pin-warning crypto-note' disabled></label><p class='small' id='crypto-note' data-i18n='cryptoUnavailable' hidden>当前环境无法使用 WebCrypto。请在支持 WebCrypto 的 HTTPS 系统浏览器中打开；微信可使用右上角菜单选择在浏览器打开。</p><label class='check'><input id='public-theme' type='checkbox'><span data-i18n='publicTheme'>在公开 query 中附带主题 ID</span></label><p class='small' data-i18n='publicNote'>默认关闭。仅主动选择的主题 ID 会公开给托管方；称呼、正文、署名始终在 hash 中。</p></div>
 <p class='notice error' id='validation-error' role='alert' hidden></p>
-<p class='small' data-i18n='limits'>正文最多 1200 码点、24 个换行；称呼、署名各 32 码点。入口链接不含卡片内容；卡片文件上限 256 KiB。</p>
+<p class='small' data-i18n='limits'>正文最多 1200 码点、24 个换行；称呼、署名各 32 码点。完整链接建议不超过 1800 字符，硬上限 4096；二维码上限 2331 字节。</p>
 </form>
 </section>
 <section class='preview' id='preview' aria-label='卡片预览 / Card preview'>
@@ -90,23 +90,24 @@ dialog{width:min(660px,calc(100% - 28px));max-height:calc(100vh - 32px);max-heig
 <p class='small preview-note' data-i18n='previewNote'>原文与空行完整保留。点封面或拉右侧页边翻开；舞台获焦时 O 打开，T 开合，方向键翻页。</p>
 </section>
 </div>
-<section class='state-panel' id='error-panel' hidden aria-labelledby='error-title'><div class='state-icon' aria-hidden='true'>!</div><h1 id='error-title' data-i18n='errorTitle'>这封信暂时没有展开</h1><p id='error-message'></p><div class='row'><button id='error-paste' type='button' data-i18n='pasteLink'>迁移旧链接</button><button id='error-new' type='button' class='primary' data-i18n='newCard'>制作新卡</button></div></section>
-<nav class='share-actions' id='share-actions' aria-label='分享与导出 / Share and export'><button id='generate' type='button' class='primary' data-i18n='generate'>生成入口链接</button><button id='copy' type='button' data-i18n='copy' disabled>复制链接</button><button id='system-share' type='button' data-i18n='share' disabled>系统分享</button><button id='qr-open' type='button' data-i18n='qr' disabled>二维码</button><button id='png-export' type='button' data-i18n='png'>导出完整 PNG</button><p class='link-meter' id='link-meter' aria-live='polite'></p></nav>
-<section class='share-panel' id='share-panel' hidden aria-labelledby='share-title'><h2 id='share-title' data-i18n='shareTitle'>入口链接已准备好</h2><p class='small' data-i18n='shareHelp'>入口链接只打开制作页，不含卡片内容。复制、二维码和系统分享使用同一入口链接；完整卡片请另行导出卡片文件发送。字段改变后请重新生成并重新导出。</p><label><span data-i18n='linkLabel'>入口链接（不含卡片内容）</span><textarea id='share-link' readonly rows='4' spellcheck='false' autocomplete='off'></textarea></label><div class='snapshot-meta'><span id='share-length'></span><span id='share-security'></span></div><p id='share-qr-note' class='small' style='margin-top:10px'></p></section>
+<section class='state-panel' id='unlock-panel' hidden aria-labelledby='unlock-title'><div class='state-icon' aria-hidden='true'>⌑</div><h1 id='unlock-title' data-i18n='unlockTitle'>一份封好的心意</h1><form class='stack' id='unlock-form' autocomplete='off' novalidate><p class='small' data-i18n='unlockSub'>输入对方另行告诉你的 PIN，内容只在本机解锁。</p><label><span data-i18n='pinLabel'>PIN · 6—12 位 ASCII 数字</span><input id='unlock-pin' type='password' inputmode='numeric' autocomplete='off' spellcheck='false' pattern='[0-9]{6,12}' aria-describedby='unlock-error'></label><p class='notice error' id='unlock-error' role='alert' hidden></p><button id='unlock-button' type='submit' class='primary' data-i18n='unlock'>解锁心意</button><button id='unlock-new' type='button' data-i18n='newCard'>制作新卡</button></form></section>
+<section class='state-panel' id='error-panel' hidden aria-labelledby='error-title'><div class='state-icon' aria-hidden='true'>!</div><h1 id='error-title' data-i18n='errorTitle'>这封信暂时没有展开</h1><p id='error-message'></p><div class='row'><button id='error-paste' type='button' data-i18n='pasteLink'>重新粘贴链接</button><button id='error-new' type='button' class='primary' data-i18n='newCard'>制作新卡</button></div></section>
+<nav class='share-actions' id='share-actions' aria-label='分享与导出 / Share and export'><button id='generate' type='button' class='primary' data-i18n='generate'>生成分享链接</button><button id='copy' type='button' data-i18n='copy' disabled>复制链接</button><button id='system-share' type='button' data-i18n='share' disabled>系统分享</button><button id='qr-open' type='button' data-i18n='qr' disabled>二维码</button><button id='png-export' type='button' data-i18n='png'>导出完整 PNG</button><p class='link-meter' id='link-meter' aria-live='polite'></p></nav>
+<section class='share-panel' id='share-panel' hidden aria-labelledby='share-title'><h2 id='share-title' data-i18n='shareTitle'>心意已装进链接</h2><p class='small' data-i18n='shareHelp'>复制、二维码和系统分享使用同一份快照。任何卡片字段改变后，都需要重新生成。</p><label><span data-i18n='linkLabel'>完整分享链接</span><textarea id='share-link' readonly rows='4' spellcheck='false' autocomplete='off'></textarea></label><div class='snapshot-meta'><span id='share-length'></span><span id='share-security'></span></div><p id='share-qr-note' class='small' style='margin-top:10px'></p></section>
 <footer class='footer'>
-<p data-i18n='privacyFooter'>入口链接不含卡片内容，卡片保存在你导出的文件中和本页内存中。无账号、无追踪、无 Cookie、无本地持久化；本站不上传内容。静态托管商仍可能记录普通 HTTP 访问元数据。</p>
+<p data-i18n='privacyFooter'>卡片留在链接和本页内存中。无账号、无追踪、无 Cookie、无本地持久化；本站不上传内容。静态托管商仍可能记录普通 HTTP 访问元数据。</p>
 <p id='file-note' data-i18n='fileNote' hidden>当前为离线文件。分享地址使用配置中的 https://aiovo.loc.cc/，不会包含本地文件路径。</p>
-<details><summary data-i18n='privacyDetails'>隐私与迁移</summary><p data-i18n='privacyDetailsBody'>入口链接只打开制作页；完整卡片在卡片文件中，持有文件的人可以读取，文件只做 SHA-256 完整性校验、不加密保密。旧版 #d= 链接只读兼容、无自动到期，新生成不再把内容放进链接；历史 PIN 保护内容无法恢复或迁移。请保存卡片文件；PNG 只是视觉成品，不能恢复可编辑内容。</p></details>
-<details><summary data-i18n='validationTitle'>候选版验证记录</summary><p data-i18n='validationNote'>R4 中间候选，未部署。本地 headless 回归（最高 E2，非真机）见证据包；真机、微信、独立扫码与性能均未实测，不声明验收通过。</p></details>
+<details><summary data-i18n='privacyDetails'>隐私与迁移</summary><p data-i18n='privacyDetailsBody'>普通链接的持有者可以读取内容；CRC32 只识别意外损坏。PIN 不进入链接、不写入存储。生成或解锁完成后会清空 PIN 输入与应用引用，但不能保证擦除 JavaScript 运行时内存。请保存完整链接或二维码；迁移只在本地替换站点地址，加密内容无需先解密。</p></details>
+<details><summary data-i18n='validationTitle'>候选版验证记录</summary><p data-i18n='validationNote'>以下均未实测，需由验证窗口使用本文件执行并记录结果。当前不是已通过验收的声明。</p><ul class='validation-list'><li>文件原始 UTF-8 字节数 ≤220000、离线启动、零外部请求：未实测。</li><li>288 组模型往返；56 条以上旧版金样、旧 PIN、旧链接迁移：未实测。</li><li>r/u、原生压缩缺失、内置 inflate、8192 字节解压边界、CRC 与坏链：未实测。</li><li>码点、换行、JSON、1800/4096 链接边界，PIN 错误及异步失效：未实测。</li><li>QR Byte/M 版本 1—40、2330/2331/2332 边界，独立扫码及实体手机：未实测。</li><li>PNG 最长中英文、多行、emoji、空行、长连续串、底部署名与短句：未实测。</li><li>九主题、八仪式、双氛围、跳过、重播、拉边、取消、刮擦和音乐：未实测。</li><li>iOS/Android Safari、Chrome、微信；传感器授权、音频、保存路径：未实测。</li><li>320px、横屏、200% 文字、键盘、读屏、强制颜色与减少动态：未实测。</li><li>实际对比度、首个可操作控件耗时、DPR、动态降档和重复播放资源释放：未实测。</li></ul></details>
 <p class='credits'>灵感致谢 · annnguyentt/interactive-greeting-card-skill（MIT） · freedom13728/birthday-gift（MIT）。仅学习交互原理，纸构、文案增补与音序本地实现。未使用参考商业站的素材或字体。MIT 许可全文见文件头。</p>
 </footer>
 </main>
 </div>
-<dialog id='migration-dialog' role='dialog' aria-modal='true' aria-labelledby='migration-title'><div class='dialog-head'><h2 id='migration-title' data-i18n='migrationTitle'>把旧卡迁成卡片文件</h2><button type='button' data-close='migration-dialog' aria-label='关闭 / Close'>×</button></div><form id='migration-form' class='stack' novalidate autocomplete='off'><label><span data-i18n='oldLink'>旧的完整链接或 #d= 片段</span><textarea id='old-link' rows='4' autocomplete='off' spellcheck='false'></textarea></label><p class='small' data-i18n='migrationNote'>仅在本机校验旧版 #d= 链接，生成自包含卡片文件并重导入逐项核对一致后才算迁移成功。历史 PIN 保护内容无法迁移。入口链接不含卡片内容。</p><button id='migration-generate' class='primary' type='submit' data-i18n='migrationAction'>校验并生成卡片文件</button><p id='migration-error' class='notice error' role='alert' hidden></p><div id='migration-output' class='stack' hidden><p id='migration-length' class='small'></p><label><span data-i18n='migrationResult'>入口链接（不含卡片内容）</span><textarea id='migrated-link' rows='3' readonly spellcheck='false'></textarea></label><div class='row'><button id='migration-download' type='button' data-i18n='migrationDownload'>下载迁移文件</button><button id='migration-visit' type='button' data-i18n='openHere'>导入到本页</button><button id='migration-copy' type='button' data-i18n='copy'>复制链接</button></div></div></form></dialog>
-<dialog id='qr-dialog' role='dialog' aria-modal='true' aria-labelledby='qr-title'><div class='dialog-head'><h2 id='qr-title' data-i18n='qr'>二维码</h2><button type='button' data-close='qr-dialog' aria-label='关闭 / Close'>×</button></div><p id='qr-info' class='small'></p><div class='qr-scroll' id='qr-scroll'><canvas id='qr-canvas' role='img' aria-label='入口链接二维码 / Entry link QR'></canvas></div><p class='small' data-i18n='qrHelp'>Byte 模式 · M 纠错 · 四模块静区。长链接的二维码较密，可展开原尺寸或保存后扫描。</p><div class='row' style='margin-top:16px'><button id='qr-expand' type='button' aria-pressed='false' data-i18n='qrExpand'>展开原尺寸</button><button id='qr-save' type='button' data-i18n='qrSave'>保存二维码 PNG</button></div></dialog>
+<dialog id='migration-dialog' role='dialog' aria-modal='true' aria-labelledby='migration-title'><div class='dialog-head'><h2 id='migration-title' data-i18n='migrationTitle'>把心意迁到这里</h2><button type='button' data-close='migration-dialog' aria-label='关闭 / Close'>×</button></div><form id='migration-form' class='stack' novalidate autocomplete='off'><label><span data-i18n='oldLink'>旧的完整链接或 #d= 片段</span><textarea id='old-link' rows='4' autocomplete='off' spellcheck='false'></textarea></label><p class='small' data-i18n='migrationNote'>仅在本机校验旧版 #d=，保留 packet 逐字不变并换成配置站点地址。PIN 链的内容认证在解锁时进行。</p><button id='migration-generate' class='primary' type='submit' data-i18n='migrationAction'>迁移链接</button><p id='migration-error' class='notice error' role='alert' hidden></p><div id='migration-output' class='stack' hidden><label><span data-i18n='migrationResult'>新的完整链接</span><textarea id='migrated-link' rows='4' readonly spellcheck='false'></textarea></label><p id='migration-length' class='small'></p><div class='row'><button id='migration-copy' type='button' data-i18n='copy'>复制链接</button><button id='migration-visit' type='button' data-i18n='openHere'>在此打开</button></div></div></form></dialog>
+<dialog id='qr-dialog' role='dialog' aria-modal='true' aria-labelledby='qr-title'><div class='dialog-head'><h2 id='qr-title' data-i18n='qr'>二维码</h2><button type='button' data-close='qr-dialog' aria-label='关闭 / Close'>×</button></div><p id='qr-info' class='small'></p><div class='qr-scroll' id='qr-scroll'><canvas id='qr-canvas' role='img' aria-label='完整分享链接二维码 / Complete share link QR'></canvas></div><p class='small' data-i18n='qrHelp'>Byte 模式 · M 纠错 · 四模块静区。长链接的二维码较密，可展开原尺寸或保存后扫描。</p><div class='row' style='margin-top:16px'><button id='qr-expand' type='button' aria-pressed='false' data-i18n='qrExpand'>展开原尺寸</button><button id='qr-save' type='button' data-i18n='qrSave'>保存二维码 PNG</button></div></dialog>
 <dialog id='asset-dialog' role='dialog' aria-modal='true' aria-labelledby='asset-title'><div class='dialog-head'><h2 id='asset-title' data-i18n='imageReady'>图片已准备好</h2><button type='button' data-close='asset-dialog' aria-label='关闭 / Close'>×</button></div><img id='asset-preview' class='asset-preview' alt='完整卡片图片 / Complete card image'><div class='row asset-actions'><a id='asset-download' class='save-link' download='aiovo-card.png' data-i18n='download'>下载 PNG</a><button id='asset-share' type='button' data-i18n='shareImage'>分享图片</button><a id='asset-open' class='save-link' target='_blank' rel='noopener noreferrer' data-i18n='openImage'>打开图片保存</a></div><p class='small asset-help' data-i18n='imageHelp'>先核对预览中是否包含完整正文、署名和彩蛋。微信或手机限制下载时，可打开图片后长按保存，或使用系统分享。</p></dialog>
 <div id='modal-shade' class='modal-shade' hidden></div>
-<noscript><p style='padding:24px'>请启用 JavaScript 以制作和读取卡片。Enable JavaScript to create and read a card.</p></noscript>
+<noscript><p style='padding:24px'>请启用 JavaScript 以制作、解锁和读取卡片。Enable JavaScript to create, unlock and read a card.</p></noscript>
 <script>
 (()=>{
 'use strict';
@@ -186,20 +187,7 @@ const TEMPLATES=Object.freeze([
 {id:'G04',t:'gd',zh:`课桌会换位置，我们也会去不同的城市。愿以后每次想起这段同窗时光，都有笑声先抵达。一路顺风，常常联系。`,en:`Our desks will change, and our cities may too. Whenever you think of these school days, I hope the laughter arrives first. Travel well, and keep in touch.`}
 ]);
 const WORDS=Object.freeze({
- brandSub:['纸间心意','Paper & care'],intro:['把心意，轻轻展开。','A little paper. A lot of care.'],introSub:['有些话，值得慢一点送到。选一张纸，写下你的心意，让对方亲手拆开。','Some words deserve a slower arrival. Choose a paper, write with care, and give someone a little moment to open.'],write:['写下心意','Write your words'],privacy:['请用昵称或非敏感称谓。勿填手机号、住址、证件、账号、密码或验证码。入口链接不含卡片内容；完整卡片保存在你导出的卡片文件中，持有文件的人可读取。','Use nicknames or non-sensitive names. Do not enter phone numbers, addresses, IDs, accounts, passwords or verification codes. The entry link contains no card content; the complete card lives in the card file you export, and anyone holding that file can read it.'],to:['称呼','To'],from:['署名','From'],body:['想说的话','Your words'],style:['挑选纸与光','Choose paper and light'],theme:['卡片主题','Occasion'],ritual:['开场仪式','Opening ritual'],atmosphere:['纸间氛围','Atmosphere'],cardLanguage:['卡片语言','Card language'],languageNote:['卡片语言决定题字与彩蛋。右上角的语言按钮只切换工具界面。','Card language controls the inscription and hidden phrase. The header language button changes only the tools.'],templates:['38 组双语文案','38 bilingual templates'],templateNote:['只替换正文，保留称呼与署名。原有 30 组，加上婚礼、毕业各 4 组。','Replaces only the body. Keeps your names. Includes the original 30 templates and four each for weddings and graduation.'],templatePick:['选择文案','Choose a template'],templateLanguage:['正文语言','Body language'],chooseLanguage:['请选择','Please choose'],chooseTemplate:['选择一段心意','Choose some words'],useTemplate:['使用文案','Use template'],undo:['撤销替换','Undo replacement'],sealShare:['装好，送给对方','Seal it and send'],cryptoUnavailable:['当前环境无法使用 WebCrypto，无法校验卡片文件完整性。请在支持 WebCrypto 的 HTTPS 系统浏览器中打开。','WebCrypto is unavailable here, so card-file integrity cannot be verified. Open this page in an HTTPS system browser with WebCrypto.'],publicTheme:['在公开 query 中附带主题 ID','Include the public theme ID in the query'],publicNote:['默认关闭。仅主动选择的主题 ID 会出现在入口链接中；称呼、正文、署名只保存在卡片文件中，不进入链接。','Off by default. Only the explicitly selected theme ID appears in the entry link; names and body live only in the card file, never in the link.'],limits:['正文最多 1200 码点、24 个换行；称呼、署名各 32 码点。入口链接不含卡片内容；卡片文件上限 256 KiB。','Body: 1200 code points and 24 newlines. Names: 32 code points each. The entry link contains no card content; card files are capped at 256 KiB.'],preview:['纸间预览','Paper preview'],received:['一份给你的心意','A little care for you'],previewNote:['原文与空行完整保留。点封面或拉右侧页边翻开；舞台获焦时 O 打开，T 开合，方向键翻页。','Words and blank lines stay intact. Tap the cover or pull its right edge. With the stage focused, O opens, T toggles and arrow keys turn the page.'],readNow:['直接读信 / Read now','Read now / 直接读信'],openCard:['打开卡片','Open the card'],closeCard:['看看封面','See the cover'],playPreview:['预览仪式','Preview the ritual'],replay:['重播仪式','Replay the ritual'],gift:['回赠一张','Send a card back'],sensorOff:['用倾斜玩光','Play with light by tilting'],sensorOn:['倾斜玩光：开','Tilt light: on'],sensorUnavailable:['未收到可用的方向数据，请用手指移动光线。','No usable orientation data arrived. Move the light with your finger.'],sensorDenied:['未启用传感器，仍可用手指玩光。','Orientation was not enabled. Finger-controlled light is still available.'],sensorReading:['请先合上卡片，再启用倾斜玩光。','Close the card before enabling tilt light.'],musicOff:['音乐：关','Music: off'],musicOn:['音乐：开','Music: on'],musicUnavailable:['当前环境无法播放合成音乐，仍可继续读卡。','Synthesized music is unavailable here. You can keep reading.'],generate:['生成入口链接','Generate entry link'],copy:['复制链接','Copy link'],share:['系统分享','Share link'],qr:['二维码','QR code'],png:['导出完整 PNG','Export full PNG'],shareTitle:['入口链接已准备好','Entry link ready'],shareHelp:['入口链接只打开制作页，不含卡片内容。复制、二维码和系统分享使用同一入口链接；完整卡片请另行导出卡片文件发送。字段改变后请重新生成并重新导出。','The entry link only opens the editor and contains no card content. Copy, QR and system sharing use the same entry link; export the card file separately to send the complete card. Regenerate and re-export after any field changes.'],linkLabel:['入口链接（不含卡片内容）','Entry link (contains no card content)'],plain:['未加密 · 卡片内容在文件中，持有文件者可读取','Not encrypted · content lives in the card file; anyone holding it can read it'],lengthGood:['入口链接 {n} 字符 / {b} UTF-8 字节 · 卡片文件 {f} 字节','Entry link: {n} characters / {b} UTF-8 bytes · card file: {f} bytes'],estimate:['入口链接 {chars} 字符 / {urlBytes} UTF-8 字节 · 卡片文件 {fileBytes} 字节（完整内容在文件中）','Entry link: {chars} characters / {urlBytes} UTF-8 bytes · card file: {fileBytes} bytes (complete content is in the file)'],qrBudget:['入口链接 {n} 字节 / QR 上限 2331 字节','Entry link: {n} bytes / QR limit: 2331 bytes'],qrCapacity:['链接超过 QR 的 2331 字节上限，请精简后再生成二维码。完整链接仍可复制。','The link exceeds the QR limit of 2331 bytes. Shorten it for QR. You can still copy the complete link.'],qrHelp:['Byte 模式 · M 纠错 · 四模块静区。长链接的二维码较密，可展开原尺寸或保存后扫描。','Byte mode · M correction · four-module quiet zone. Long links make dense codes. Expand or save at full size for scanning.'],qrExpand:['展开原尺寸','Expand to full size'],qrCollapse:['适应屏幕','Fit to screen'],qrSave:['保存二维码 PNG','Save QR PNG'],newCard:['制作新卡','Make a new card'],errorTitle:['这封信暂时没有展开','This card could not open'],pasteLink:['迁移旧链接','Migrate old link'],migrate:['迁移旧链接','Migrate old link'],migrationTitle:['把旧卡迁成卡片文件','Turn an old card into a card file'],oldLink:['旧的完整链接或 #d= 片段','Complete old link or #d= fragment'],migrationNote:['仅在本机校验旧版 #d= 链接，生成自包含卡片文件并重导入逐项核对一致后才算迁移成功。历史 PIN 保护内容无法迁移。入口链接不含卡片内容。','Checks the legacy fragment locally, builds a self-contained card file, and only counts as migrated after re-import matches field by field. Historical PIN-protected content cannot be migrated. The entry link contains no card content.'],migrationAction:['校验并生成卡片文件','Validate and build card file'],migrationResult:['入口链接（不含卡片内容）','Entry link (contains no card content)'],openHere:['导入到本页','Import into this page'],imageReady:['图片已准备好','Your image is ready'],download:['下载 PNG','Download PNG'],shareImage:['分享图片','Share image'],openImage:['打开图片保存','Open image to save'],imageHelp:['先核对预览中是否包含完整正文、署名和彩蛋。微信或手机限制下载时，可打开图片后长按保存，或使用系统分享。','Check the preview for the complete body, signature and phrase. If mobile downloads are restricted, open the image and press to save, or share it.'],privacyFooter:['入口链接不含卡片内容，卡片保存在你导出的文件中和本页内存中。无账号、无追踪、无 Cookie、无本地持久化；本站不上传内容。静态托管商仍可能记录普通 HTTP 访问元数据。','The entry link contains no card content; the card lives in the file you export and in page memory. No accounts, tracking, cookies or persistent storage; this app uploads no content. The static host may record ordinary HTTP access metadata.'],fileNote:['当前为离线文件。分享地址使用配置中的 https://aiovo.loc.cc/，不会包含本地文件路径。','This is an offline file. Shared links use the configured https://aiovo.loc.cc/ address, never a local file path.'],privacyDetails:['隐私与迁移','Privacy and moving domains'],privacyDetailsBody:['入口链接只打开制作页；完整卡片在卡片文件中，持有文件的人可以读取，文件只做 SHA-256 完整性校验、不加密保密。旧版 #d= 链接只读兼容、无自动到期，新生成不再把内容放进链接；历史 PIN 保护内容无法恢复或迁移。请保存卡片文件；PNG 只是视觉成品，不能恢复可编辑内容。','The entry link only opens the editor; the complete card is in the card file, readable by anyone holding it, with SHA-256 integrity only and no encryption. Legacy links stay read-only with no automatic expiry, and new links never carry content; historical PIN-protected content cannot be restored or migrated. Keep the card file; PNG is a visual keepsake only and cannot restore editable content.'],validationTitle:['候选版验证记录','Candidate validation record'],validationNote:['R4 中间候选，未部署。本地 headless 回归（最高 E2，非真机）见证据包；真机、微信、独立扫码与性能均未实测，不声明验收通过。','R4 intermediate candidate, not deployed. Local headless regression (E2 at most, not a real device) is in the evidence package; real devices, WeChat, independent scanning and performance are untested, and no acceptance is claimed.'],working:['正在本机处理，请稍候。','Working on this device. Please wait.'],createdPlain:['入口链接已生成。完整卡片请导出卡片文件发送。','Entry link ready. Export the card file to send the complete card.'],stale:['内容已变化，请重新生成。','The content changed. Generate again.'],importStale:['导入期间内容或页面已变化，本次导入已取消，原卡片未改变。请重新选择文件导入。','The card or page changed during import, so this import was cancelled and your current card is unchanged. Choose the file again to import.'],needGenerate:['请先生成入口链接。','Generate the entry link first.'],copied:['完整链接已复制。','The complete link has been copied.'],copyManual:['请在链接框中全选并手动复制。','Select the complete link in the field and copy it manually.'],shareUnavailable:['系统分享不可用，请复制完整链接。','System sharing is unavailable. Copy the complete link.'],shareCanceled:['分享已取消，链接仍可使用。','Sharing was cancelled. The link is still available.'],templateApplied:['正文已替换，可撤销。','The body was replaced. You can undo it.'],templateUndone:['已恢复替换前的正文。','The previous body was restored.'],badLink:['链接格式不正确或不受支持。入口链接不含卡片内容；完整卡片请通过卡片文件导入。','The link is malformed or unsupported. Entry links contain no card content; import the card file for the complete card.'],unsupported:['此链接版本不受支持，或为历史 PIN 保护内容，无法恢复或迁移。','This link version is unsupported, or it is historical PIN-protected content that cannot be restored or migrated.'],resource:['链接超过安全资源边界，请核对完整原链接。','The link exceeds safe resource limits. Check the original complete link.'],invalidModel:['卡片字段类型或取值不正确。','A card field has an invalid type or value.'],invalidUnicode:['输入含不完整的 Unicode 字符，请重新输入该字符。','The input contains an incomplete Unicode character. Re-enter that character.'],nameLimit:['称呼和署名各不能超过 32 个 Unicode 码点。','Each name must be at most 32 Unicode code points.'],bodyLimit:['正文不能超过 1200 个 Unicode 码点。','The body must be at most 1200 Unicode code points.'],lineLimit:['正文不能超过 24 个换行，空行也计入。','The body must have at most 24 newlines, including blank lines.'],jsonLimit:['规范 JSON 超过 8192 字节，请精简内容。','Canonical JSON exceeds 8192 bytes. Shorten the content.'],tooLong:['完整链接超过 4096 字符，请精简。原文已保留，不会截断。','The complete link exceeds 4096 characters. Shorten it. Your original text is preserved and never truncated.'],pngFailed:['未能生成完整图片。请重试或换用支持 Canvas 的浏览器。','A complete image could not be generated. Retry or use a Canvas-capable browser.'],invalidPreview:['输入已保留，预览暂时显示上一次有效内容。','Your input is preserved. The preview shows the last valid card.'],opened:['卡片已打开。','The card is open.'],unsealed:['已拆封，可以打开卡片了。','Unsealed. Your card is ready to open.'],scratchButton:['直接查看彩蛋','Reveal the hidden phrase'],scratchShown:['彩蛋已显示：{text}','Hidden phrase revealed: {text}'],closedHint:['一张纸，等你翻开','A little paper, waiting for you'],closedSub:['点封面，或从右边轻轻拉开','Tap the cover, or gently pull its right edge'],readingHint:['愿这些字，陪你一小会儿','May these words stay with you a while'],readingSub:['纸很轻，心意认真','Light paper. Thoughtful words.'],nameCount:['{n} / 32 码点','{n} / 32 code points'],bodyCount:['{n} / 1200 码点 · {lines} / 24 换行','{n} / 1200 code points · {lines} / 24 newlines'],recommendation:['默认 {name}，也推荐 {alt}；八种仪式均可自由组合。','Default: {name}. Also try {alt}. All eight rituals work with every theme.'],migrated:['旧卡已校验并生成卡片文件，重导入逐项一致。请下载文件保存。','The old card was validated and rebuilt as a card file; re-import matched field by field. Download the file to keep it.'],qualityReduced:['已降低动态效果，正文与分享仍可使用。','Motion effects were reduced. Reading and sharing remain available.'],
- fileIntro:['入口链接只打开制作页，不含卡片内容。完整卡片请导出为卡片文件，与入口链接一起发送；对方在入口页导入文件即可恢复。文件含完整内容，持有者可读取，只校验完整性、不加密保密。','The entry link only opens the editor and contains no card content. Export the complete card as a card file and send it with the entry link; the recipient imports the file on the entry page to restore it. The file holds the complete content, readable by its holder, with integrity checks only and no encryption.'],
- exportFile:['导出卡片文件','Export card file'],importFile:['导入卡片文件','Import card file'],
- fileExported:['卡片文件已导出（{n} 字节）。请与入口链接一起发送。','Card file exported ({n} bytes). Send it together with the entry link.'],
- fileImported:['卡片文件已导入，内容已恢复。','Card file imported and restored.'],
- fileFormat:['卡片文件格式不正确，已拒绝导入，原卡片未改变。','The card file format is invalid. Import refused; your current card is unchanged.'],
- fileVersion:['卡片文件版本不受支持，已拒绝导入，原卡片未改变。','The card file version is unsupported. Import refused; your current card is unchanged.'],
- fileSchema:['卡片文件字段不合规，已拒绝导入，原卡片未改变。','The card file fields do not conform. Import refused; your current card is unchanged.'],
- fileIntegrity:['卡片文件完整性校验失败（可能已损坏或被修改），已拒绝导入，原卡片未改变。','Card file integrity check failed (it may be damaged or altered). Import refused; your current card is unchanged.'],
- fileTooLarge:['卡片文件超过 256 KiB 上限，已拒绝导入，原卡片未改变。','The card file exceeds the 256 KiB limit. Import refused; your current card is unchanged.'],
- fileEncoding:['卡片文件不是有效的 UTF-8，已拒绝导入，原卡片未改变。','The card file is not valid UTF-8. Import refused; your current card is unchanged.'],
- fileRead:['无法读取所选文件，原卡片未改变。','The selected file could not be read; your current card is unchanged.'],
- migrationDownload:['下载迁移文件','Download migrated file'],
- migrationFile:['卡片文件 {f} 字节 · 重导入逐项一致 · 入口链接 {n} 字符 / {b} UTF-8 字节','Card file: {f} bytes · re-import matched field by field · entry link: {n} characters / {b} UTF-8 bytes']
+ brandSub:['纸间心意','Paper & care'],intro:['把心意，轻轻展开。','A little paper. A lot of care.'],introSub:['有些话，值得慢一点送到。选一张纸，写下你的心意，让对方亲手拆开。','Some words deserve a slower arrival. Choose a paper, write with care, and give someone a little moment to open.'],write:['写下心意','Write your words'],privacy:['请用昵称或非敏感称谓。勿填手机号、住址、证件、账号、密码或验证码。持有分享链接的人可查看卡片内容。','Use nicknames or non-sensitive names. Do not enter phone numbers, addresses, IDs, accounts, passwords or verification codes. People holding your link can view the card.'],to:['称呼','To'],from:['署名','From'],body:['想说的话','Your words'],style:['挑选纸与光','Choose paper and light'],theme:['卡片主题','Occasion'],ritual:['开场仪式','Opening ritual'],atmosphere:['纸间氛围','Atmosphere'],cardLanguage:['卡片语言','Card language'],languageNote:['卡片语言决定题字与彩蛋。右上角的语言按钮只切换工具界面。','Card language controls the inscription and hidden phrase. The header language button changes only the tools.'],templates:['38 组双语文案','38 bilingual templates'],templateNote:['只替换正文，保留称呼与署名。原有 30 组，加上婚礼、毕业各 4 组。','Replaces only the body. Keeps your names. Includes the original 30 templates and four each for weddings and graduation.'],templatePick:['选择文案','Choose a template'],templateLanguage:['正文语言','Body language'],chooseLanguage:['请选择','Please choose'],chooseTemplate:['选择一段心意','Choose some words'],useTemplate:['使用文案','Use template'],undo:['撤销替换','Undo replacement'],sealShare:['装好，送给对方','Seal it and send'],pinSwitch:['用 PIN 封好链接','Seal the link with a PIN'],pinLabel:['PIN · 6—12 位 ASCII 数字','PIN · 6–12 ASCII digits'],pinWarning:['短 PIN 只防随手查看，不能抵抗离线穷举。PIN 请通过另一渠道发送，不会进入链接或被本站保存。','A short PIN only deters casual viewing and cannot resist offline guessing. Send it through another channel. It never enters the link or persistent storage.'],cryptoUnavailable:['当前环境无法使用 WebCrypto。请在支持 WebCrypto 的 HTTPS 系统浏览器中打开；微信可使用右上角菜单选择在浏览器打开。','WebCrypto is unavailable here. Open the page in a WebCrypto-capable HTTPS system browser. In WeChat, use the top-right menu to open in your browser.'],publicTheme:['在公开 query 中附带主题 ID','Include the public theme ID in the query'],publicNote:['默认关闭。仅主动选择的主题 ID 会公开给托管方；称呼、正文、署名始终在 hash 中。','Off by default. Only the explicitly selected theme ID becomes public to the host. Names and body remain in the fragment.'],limits:['正文最多 1200 码点、24 个换行；称呼、署名各 32 码点。完整链接建议不超过 1800 字符，硬上限 4096；二维码上限 2331 字节。','Body: 1200 code points and 24 newlines. Names: 32 code points each. Complete links target 1800 characters, with a 4096 hard limit. QR capacity: 2331 bytes.'],preview:['纸间预览','Paper preview'],received:['一份给你的心意','A little care for you'],previewNote:['原文与空行完整保留。点封面或拉右侧页边翻开；舞台获焦时 O 打开，T 开合，方向键翻页。','Words and blank lines stay intact. Tap the cover or pull its right edge. With the stage focused, O opens, T toggles and arrow keys turn the page.'],readNow:['直接读信 / Read now','Read now / 直接读信'],openCard:['打开卡片','Open the card'],closeCard:['看看封面','See the cover'],playPreview:['预览仪式','Preview the ritual'],replay:['重播仪式','Replay the ritual'],gift:['回赠一张','Send a card back'],sensorOff:['用倾斜玩光','Play with light by tilting'],sensorOn:['倾斜玩光：开','Tilt light: on'],sensorUnavailable:['未收到可用的方向数据，请用手指移动光线。','No usable orientation data arrived. Move the light with your finger.'],sensorDenied:['未启用传感器，仍可用手指玩光。','Orientation was not enabled. Finger-controlled light is still available.'],sensorReading:['请先合上卡片，再启用倾斜玩光。','Close the card before enabling tilt light.'],musicOff:['音乐：关','Music: off'],musicOn:['音乐：开','Music: on'],musicUnavailable:['当前环境无法播放合成音乐，仍可继续读卡。','Synthesized music is unavailable here. You can keep reading.'],generate:['生成分享链接','Generate share link'],copy:['复制链接','Copy link'],share:['系统分享','Share link'],qr:['二维码','QR code'],png:['导出完整 PNG','Export full PNG'],shareTitle:['心意已装进链接','Your card is in the link'],shareHelp:['复制、二维码和系统分享使用同一份快照。任何卡片字段改变后，都需要重新生成。','Copy, QR and system sharing use the same snapshot. Generate again after any card field changes.'],linkLabel:['完整分享链接','Complete share link'],plain:['普通链接 · 持有者可读取','Plain link · anyone holding it can read it'],encrypted:['PIN 加密 · PIN 请另发','PIN encrypted · send the PIN separately'],lengthGood:['{n} 字符 · 建议 ≤1800，已达标','{n} characters · within the ≤1800 target'],lengthLong:['{n} 字符 · 建议精简至 1800 以内','{n} characters · consider shortening to 1800'],estimate:['预计完整链接 {n} 字符 · 目标 1800 / 上限 4096','Estimated complete link: {n} characters · target 1800 / limit 4096'],estimateLong:['预计 {n} 字符，超过 4096，需精简；不会截断正文。','Estimated {n} characters, over 4096. Shorten the content; it will never be truncated.'],qrBudget:['完整链接 {n} 字节 / QR 上限 2331 字节','Complete link: {n} bytes / QR limit: 2331 bytes'],qrCapacity:['链接超过 QR 的 2331 字节上限，请精简后再生成二维码。完整链接仍可复制。','The link exceeds the QR limit of 2331 bytes. Shorten it for QR. You can still copy the complete link.'],qrHelp:['Byte 模式 · M 纠错 · 四模块静区。长链接的二维码较密，可展开原尺寸或保存后扫描。','Byte mode · M correction · four-module quiet zone. Long links make dense codes. Expand or save at full size for scanning.'],qrExpand:['展开原尺寸','Expand to full size'],qrCollapse:['适应屏幕','Fit to screen'],qrSave:['保存二维码 PNG','Save QR PNG'],unlockTitle:['一份封好的心意','A little care, sealed'],unlockSub:['输入对方另行告诉你的 PIN，内容只在本机解锁。','Enter the PIN shared separately. The content unlocks only on this device.'],unlock:['解锁心意','Unlock the card'],unlockFail:['PIN 不正确，或链接已损坏。请核对后重试。','The PIN is incorrect or the link is damaged. Please check and retry.'],newCard:['制作新卡','Make a new card'],errorTitle:['这封信暂时没有展开','This card could not open'],pasteLink:['重新粘贴链接','Paste the link again'],migrate:['迁移链接','Move link'],migrationTitle:['把心意迁到这里','Bring your card here'],oldLink:['旧的完整链接或 #d= 片段','Complete old link or #d= fragment'],migrationNote:['仅在本机校验旧版 #d=，保留 packet 逐字不变并换成配置站点地址。PIN 链的内容认证在解锁时进行。','Checks the v1 fragment locally, preserves its packet exactly and changes the site address. PIN content is authenticated when unlocked.'],migrationAction:['迁移链接','Move the link'],migrationResult:['新的完整链接','New complete link'],openHere:['在此打开','Open here'],imageReady:['图片已准备好','Your image is ready'],download:['下载 PNG','Download PNG'],shareImage:['分享图片','Share image'],openImage:['打开图片保存','Open image to save'],imageHelp:['先核对预览中是否包含完整正文、署名和彩蛋。微信或手机限制下载时，可打开图片后长按保存，或使用系统分享。','Check the preview for the complete body, signature and phrase. If mobile downloads are restricted, open the image and press to save, or share it.'],privacyFooter:['卡片留在链接和本页内存中。无账号、无追踪、无 Cookie、无本地持久化；本站不上传内容。静态托管商仍可能记录普通 HTTP 访问元数据。','Cards stay in links and page memory. No accounts, tracking, cookies or persistent storage; this app uploads no content. The static host may record ordinary HTTP access metadata.'],fileNote:['当前为离线文件。分享地址使用配置中的 https://aiovo.loc.cc/，不会包含本地文件路径。','This is an offline file. Shared links use the configured https://aiovo.loc.cc/ address, never a local file path.'],privacyDetails:['隐私与迁移','Privacy and moving domains'],privacyDetailsBody:['普通链接的持有者可以读取内容；CRC32 只识别意外损坏。PIN 不进入链接、不写入存储。生成或解锁完成后会清空 PIN 输入与应用引用，但不能保证擦除 JavaScript 运行时内存。请保存完整链接或二维码；迁移只在本地替换站点地址，加密内容无需先解密。','Anyone holding a plain link can read it; CRC32 detects accidental damage only. PINs never enter links or storage. Inputs and app references are cleared after generation or unlocking, but JavaScript memory erasure cannot be guaranteed. Keep the complete link or QR. Moving changes the address locally without decrypting it.'],validationTitle:['候选版验证记录','Candidate validation record'],validationNote:['以下均未实测，需由验证窗口使用本文件执行并记录结果。当前不是已通过验收的声明。','The checks below have not been run. A validation session must run and record them against this file. This is not an acceptance claim.'],working:['正在本机处理，请稍候。','Working on this device. Please wait.'],created:['分享快照已生成。PIN 输入已清空，请另行保管。','The share snapshot is ready. The PIN input was cleared; keep the PIN separately.'],createdPlain:['完整分享快照已生成。','The complete share snapshot is ready.'],stale:['内容已变化，请重新生成。','The content changed. Generate again.'],needGenerate:['请先生成当前卡片的分享链接。','Generate a share link for the current card first.'],copied:['完整链接已复制。','The complete link has been copied.'],copyManual:['请在链接框中全选并手动复制。','Select the complete link in the field and copy it manually.'],shareUnavailable:['系统分享不可用，请复制完整链接。','System sharing is unavailable. Copy the complete link.'],shareCanceled:['分享已取消，链接仍可使用。','Sharing was cancelled. The link is still available.'],templateApplied:['正文已替换，可撤销。','The body was replaced. You can undo it.'],templateUndone:['已恢复替换前的正文。','The previous body was restored.'],badLink:['链接格式不正确、被截断或校验失败。请粘贴完整原链接。','The link is malformed, truncated or failed its integrity check. Paste the complete original link.'],unsupported:['此链接的版本或编码不受支持。','This link version or encoding is unsupported.'],resource:['链接超过安全资源边界，请核对完整原链接。','The link exceeds safe resource limits. Check the original complete link.'],invalidModel:['卡片字段类型或取值不正确。','A card field has an invalid type or value.'],invalidUnicode:['输入含不完整的 Unicode 字符，请重新输入该字符。','The input contains an incomplete Unicode character. Re-enter that character.'],nameLimit:['称呼和署名各不能超过 32 个 Unicode 码点。','Each name must be at most 32 Unicode code points.'],bodyLimit:['正文不能超过 1200 个 Unicode 码点。','The body must be at most 1200 Unicode code points.'],lineLimit:['正文不能超过 24 个换行，空行也计入。','The body must have at most 24 newlines, including blank lines.'],jsonLimit:['规范 JSON 超过 8192 字节，请精简内容。','Canonical JSON exceeds 8192 bytes. Shorten the content.'],invalidPin:['PIN 必须是 6—12 位 ASCII 数字，前导零会保留。','Use 6–12 ASCII digits for the PIN. Leading zeroes are preserved.'],tooLong:['完整链接超过 4096 字符，请精简。原文已保留，不会截断。','The complete link exceeds 4096 characters. Shorten it. Your original text is preserved and never truncated.'],pngFailed:['未能生成完整图片。请重试或换用支持 Canvas 的浏览器。','A complete image could not be generated. Retry or use a Canvas-capable browser.'],invalidPreview:['输入已保留，预览暂时显示上一次有效内容。','Your input is preserved. The preview shows the last valid card.'],opened:['卡片已打开。','The card is open.'],unsealed:['已拆封，可以打开卡片了。','Unsealed. Your card is ready to open.'],scratchButton:['直接查看彩蛋','Reveal the hidden phrase'],scratchShown:['彩蛋已显示：{text}','Hidden phrase revealed: {text}'],closedHint:['一张纸，等你翻开','A little paper, waiting for you'],closedSub:['点封面，或从右边轻轻拉开','Tap the cover, or gently pull its right edge'],readingHint:['愿这些字，陪你一小会儿','May these words stay with you a while'],readingSub:['纸很轻，心意认真','Light paper. Thoughtful words.'],nameCount:['{n} / 32 码点','{n} / 32 code points'],bodyCount:['{n} / 1200 码点 · {lines} / 24 换行','{n} / 1200 code points · {lines} / 24 newlines'],recommendation:['默认 {name}，也推荐 {alt}；八种仪式均可自由组合。','Default: {name}. Also try {alt}. All eight rituals work with every theme.'],migrated:['已在本机迁移，原 packet 未改变。','Moved locally. The original packet is unchanged.'],qualityReduced:['已降低动态效果，正文与分享仍可使用。','Motion effects were reduced. Reading and sharing remain available.']
 });
 /* 06 · 基础工具、不可变模型与唯一规范序列化入口 */
 const $=id=>document.getElementById(id);
@@ -249,132 +237,21 @@ const FIXED_LIT=huffman(Array.from({length:288},(_,i)=>i<=143?8:i<=255?9:i<=279?
 const FIXED_DIST=huffman(Array(32).fill(5));
 function inflateRawJS(bytes,max=8192){const reader=new BitReader(bytes),out=new Uint8Array(max);let used=0,final=0;const reserve=n=>{if(n<0||used+n>max)fail('resource');};do{final=reader.read(1);const type=reader.read(2);if(type===0){reader.align();const len=reader.read(16),inverse=reader.read(16);if((len^inverse)!==65535)fail('badLink');reserve(len);for(let i=0;i<len;i++)out[used++]=reader.read(8);continue;}if(type===3)fail('badLink');let lit=FIXED_LIT,dist=FIXED_DIST;if(type===2){const nl=reader.read(5)+257,nd=reader.read(5)+1,nc=reader.read(4)+4;if(nl>286)fail('badLink');const order=[16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15],lens=Array(19).fill(0);for(let i=0;i<nc;i++)lens[order[i]]=reader.read(3);const tree=huffman(lens),all=[];while(all.length<nl+nd){const s=symbol(reader,tree);if(s<16)all.push(s);else{let count,value;if(s===16){if(!all.length)fail('badLink');count=reader.read(2)+3;value=all[all.length-1];}else if(s===17){count=reader.read(3)+3;value=0;}else if(s===18){count=reader.read(7)+11;value=0;}else fail('badLink');if(all.length+count>nl+nd)fail('badLink');for(let i=0;i<count;i++)all.push(value);}}if(!all[256])fail('badLink');lit=huffman(all.slice(0,nl));dist=huffman(all.slice(nl),true);}for(;;){const s=symbol(reader,lit);if(s<256){reserve(1);out[used++]=s;}else if(s===256)break;else{if(s<257||s>285)fail('badLink');const i=s-257,len=LENGTH_BASE[i]+reader.read(LENGTH_EXTRA[i]),ds=symbol(reader,dist);if(ds>29)fail('badLink');const distance=DIST_BASE[ds]+reader.read(DIST_EXTRA[ds]);if(distance>used)fail('badLink');reserve(len);for(let j=0;j<len;j++){out[used]=out[used-distance];used++;}}}}while(!final);if(Math.ceil(reader.pos/8)!==bytes.length)fail('badLink');return out.slice(0,used);}
 async function inflateRaw(bytes){if(typeof DecompressionStream==='function'){try{const stream=new DecompressionStream('deflate-raw');return await boundedStream(new Blob([bytes]).stream().pipeThrough(stream),8192);}catch(e){if(e instanceof CardError&&e.code==='resource')throw e;}}return inflateRawJS(bytes,8192);}
-async function decodePacket(packet,encoding){if(packet.length<5)fail('badLink');const expected=new DataView(packet.buffer,packet.byteOffset,packet.byteLength).getUint32(0,false),body=packet.subarray(4);let raw;if(encoding==='r')raw=await inflateRaw(body);else{if(body.length>8192)fail('resource');raw=body;}if(crc32(raw)!==expected)fail('badLink');let text;try{text=UTF8.decode(raw);}catch(_){fail('badLink');}try{assertJSONStructure(text);}catch(_){fail('badLink');}let data;try{data=JSON.parse(text);}catch(_){fail('badLink');}if(!data||typeof data!=='object'||Array.isArray(data)||Object.keys(data).some(k=>!['v','to','b','from','t','r','a','l'].includes(k)))fail('unsupported');return CardModel(data);}
+async function preparePacket(model){const raw=UTF8.encode(canonical(model));let encoding='u',content=raw;if(typeof CompressionStream==='function'){try{const stream=new CompressionStream('deflate-raw'),compressed=await boundedStream(new Blob([raw]).stream().pipeThrough(stream),16384);if(compressed.length<raw.length){encoding='r';content=compressed;}}catch(_){/* 编码失败保留旧版 u 标记，不引入新压缩格式。 */}}const packet=new Uint8Array(content.length+4);new DataView(packet.buffer).setUint32(0,crc32(raw),false);packet.set(content,4);return{encoding,packet};}
+async function decodePacket(packet,encoding){if(packet.length<5)fail('badLink');const expected=new DataView(packet.buffer,packet.byteOffset,packet.byteLength).getUint32(0,false),body=packet.subarray(4);let raw;if(encoding==='r')raw=await inflateRaw(body);else{if(body.length>8192)fail('resource');raw=body;}if(crc32(raw)!==expected)fail('badLink');let data;try{data=JSON.parse(UTF8.decode(raw));}catch(_){fail('badLink');}return CardModel(data);}
 function parseFrame(hash){if(typeof hash!=='string'||hash.length>4096)fail('resource');const params=new URLSearchParams(hash.replace(/^#/,'')),all=params.getAll('d');if(all.length!==1)fail('badLink');const p=all[0].split('.');if(p.length!==4)fail('badLink');if(p[0]!=='1'||!['r','u'].includes(p[1])||!['n','p'].includes(p[2]))fail('unsupported');const payload=unbase64url(p[3]);if(payload.length<(p[2]==='p'?49:5))fail('badLink');return Object.freeze({version:1,encoding:p[1],flag:p[2],payload,hash:'#d='+all[0]});}
 function siteURL(theme=null){const url=new URL(SITE_URL);url.search='';url.hash='';if(theme&&own(THEMES,theme))url.searchParams.set('theme',theme);return url;}
 function buildURL(hash,theme=null){const url=siteURL(theme);url.hash=hash;return url.href;}
-function canonicalShareURL(theme=null){return siteURL(theme).href;}/* R4: new entry links are canonical-only, zero card content; content travels in the card file */
 function budget(url){const chars=url.length,bytes=UTF8.encode(url).length;if(chars>4096)fail('tooLong');return Object.freeze({chars,bytes,long:chars>1800,qr:bytes<=2331});}
 function publicThemeOf(url){const p=url.searchParams.getAll('theme');return p.length===1&&own(THEMES,p[0])?p[0]:null;}
 function localAddress(hash=''){try{const url=new URL(location.href);url.hash=hash;url.search='';history.replaceState(null,'',url.href);}catch(_){/* 离线环境拒绝改地址时，分享结果仍然可用。 */}}
-/* 08 · R4-01 内容交付合同：canonical 入口 + 自包含卡片文件。
-   文件只承诺 SHA-256 完整性，不承诺保密；导入先完整校验、后一次性提交，
-   任何失败明确拒绝且不改变当前卡片。 */
+/* 08 · PIN：严格复用旧版 KDF、AAD、packet 加密与封包顺序 */
 const CRYPTO_OK=!!(globalThis.crypto&&crypto.subtle&&crypto.getRandomValues);
-const CARD_FILE=Object.freeze({format:'aiovo-card',version:1,maxBytes:262144,filename:'card.aiovo-card.json'});
-const CARD_FIELD_KEYS=Object.freeze(['to','body','from','theme','ritual','atmosphere','language']);
-function cardFields(model){return{to:model.to,body:model.b,from:model.from,theme:model.t,ritual:model.r,atmosphere:model.a,language:model.l};}
-function canonicalJSON(value){
- if(value===null||typeof value!=='object')return JSON.stringify(value);
- if(Array.isArray(value))return'['+value.map(canonicalJSON).join(',')+']';
- return'{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonicalJSON(value[k])).join(',')+'}';
-}
-async function sha256Hex(bytes){
- if(!CRYPTO_OK)fail('cryptoUnavailable');
- const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
- return Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
-}
-async function serializeCardFile(model,exportedAt=new Date().toISOString()){
- const payload={format:CARD_FILE.format,version:CARD_FILE.version,exportedAt,card:cardFields(model)};
- const digest=await sha256Hex(UTF8.encode(canonicalJSON(payload)));
- const text=JSON.stringify({...payload,integrity:{alg:'SHA-256',digest}},null,2)+'\n';
- const bytes=UTF8.encode(text);
- if(bytes.length>CARD_FILE.maxBytes)fail('fileTooLarge');
- return Object.freeze({text,bytes,digest,filename:CARD_FILE.filename});
-}
-/* 结构预检（解析前）：深度/键数/值数上限、重复键、危险键。JSON.parse 本身不报重复键。 */
-function assertJSONStructure(text){
- let depth=0,keys=0,values=0,i=0;
- const skipWS=()=>{while(i<text.length&&' \t\r\n'.includes(text[i]))i++;};
- function readString(){
-  i++;let out='';
-  while(i<text.length){const c=text[i++];
-   if(c==='"')return out;
-   if(c==='\\'){if(i>=text.length)fail('fileFormat');const e=text[i++];
-    if(e==='u'){const hex=text.slice(i,i+4);if(!/^[0-9a-fA-F]{4}$/.test(hex))fail('fileFormat');out+=String.fromCharCode(parseInt(hex,16));i+=4;}
-    else if(e==='"'||e==='\\'||e==='/')out+=e;
-    else if(e==='b')out+='\b';else if(e==='f')out+='\f';else if(e==='n')out+='\n';
-    else if(e==='r')out+='\r';else if(e==='t')out+='\t';
-    else fail('fileFormat');
-   }else if(c<' ')fail('fileFormat');
-   else out+=c;
-  }
-  fail('fileFormat');
- }
- function readValue(){
-  if(++values>4096)fail('fileSchema');
-  skipWS();if(i>=text.length)fail('fileFormat');
-  const c=text[i];
-  if(c==='{'){if(++depth>16)fail('fileSchema');i++;const seen=new Set();skipWS();
-   if(text[i]==='}'){i++;depth--;return;}
-   for(;;){skipWS();if(text[i]!=='"')fail('fileFormat');const key=readString();
-    if(++keys>64)fail('fileSchema');
-    if(seen.has(key))fail('fileSchema');seen.add(key);
-    if(key==='__proto__'||key==='constructor'||key==='prototype')fail('fileSchema');
-    skipWS();if(text[i]!==':')fail('fileFormat');i++;readValue();skipWS();
-    if(text[i]===','){i++;continue;}
-    if(text[i]==='}'){i++;depth--;return;}
-    fail('fileFormat');}
-  }
-  if(c==='['){if(++depth>16)fail('fileSchema');i++;skipWS();
-   if(text[i]===']'){i++;depth--;return;}
-   for(;;){readValue();skipWS();
-    if(text[i]===','){i++;continue;}
-    if(text[i]===']'){i++;depth--;return;}
-    fail('fileFormat');}
-  }
-  if(c==='"'){readString();return;}
-  const m=/^(true|false|null|-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?)/.exec(text.slice(i,i+32));
-  if(!m)fail('fileFormat');i+=m[0].length;
- }
- readValue();skipWS();if(i!==text.length)fail('fileFormat');
-}
-function exactKeys(obj,keys){
- if(!obj||typeof obj!=='object'||Array.isArray(obj))fail('fileSchema');
- const ks=Object.keys(obj);
- if(ks.length!==keys.length||ks.some(k=>!keys.includes(k)))fail('fileSchema');
-}
-function validateCardFields(card){
- exactKeys(card,CARD_FIELD_KEYS);
- for(const k of['to','body','from']){
-  if(typeof card[k]!=='string'||card[k].includes('\r')||!unicodeOK(card[k]))fail('fileSchema');
- }
- if(points(card.to)>32||points(card.from)>32)fail('fileSchema');
- if(points(card.body)>1200||linesIn(card.body)>24)fail('fileSchema');
- if(typeof card.theme!=='string'||!own(THEMES,card.theme))fail('fileSchema');
- if(typeof card.ritual!=='string'||!own(RITUALS,card.ritual))fail('fileSchema');
- if(card.atmosphere!=='a'&&card.atmosphere!=='b')fail('fileSchema');
- if(card.language!=='zh'&&card.language!=='en')fail('fileSchema');
-}
-async function parseCardFileBytes(bytes){
- if(!(bytes instanceof Uint8Array)||bytes.length===0)fail('fileFormat');
- if(bytes.length>CARD_FILE.maxBytes)fail('fileTooLarge');
- if(bytes.length>=3&&bytes[0]===0xEF&&bytes[1]===0xBB&&bytes[2]===0xBF)fail('fileEncoding');
- let text;try{text=UTF8.decode(bytes);}catch(_){fail('fileEncoding');}
- if(text.charCodeAt(0)===0xFEFF)fail('fileEncoding');
- assertJSONStructure(text);
- let data;try{data=JSON.parse(text);}catch(_){fail('fileFormat');}
- exactKeys(data,['format','version','exportedAt','card','integrity']);
- if(data.format!==CARD_FILE.format)fail('fileFormat');
- if(data.version!==CARD_FILE.version)fail('fileVersion');
- if(typeof data.exportedAt!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(data.exportedAt)||Number.isNaN(Date.parse(data.exportedAt)))fail('fileSchema');
- validateCardFields(data.card);
- exactKeys(data.integrity,['alg','digest']);
- if(data.integrity.alg!=='SHA-256'||typeof data.integrity.digest!=='string'||!/^[0-9a-f]{64}$/.test(data.integrity.digest))fail('fileSchema');
- const payload={format:data.format,version:data.version,exportedAt:data.exportedAt,card:data.card};
- const digest=await sha256Hex(UTF8.encode(canonicalJSON(payload)));
- if(digest!==data.integrity.digest)fail('fileIntegrity');
- const model=CardModel({v:1,to:data.card.to,b:data.card.body,from:data.card.from,t:data.card.theme,r:data.card.ritual,a:data.card.atmosphere,l:data.card.language});
- const round=cardFields(model);
- for(const k of CARD_FIELD_KEYS)if(round[k]!==data.card[k])fail('fileSchema');
- return Object.freeze({model,card:Object.freeze({...data.card}),exportedAt:data.exportedAt,digest});
-}
-function downloadBytes(bytes,filename){
- const blob=new Blob([bytes],{type:'application/json'}),url=URL.createObjectURL(blob),a=E('a');
- a.href=url;a.download=filename;a.hidden=true;document.body.append(a);a.click();a.remove();
- setTimeout(()=>URL.revokeObjectURL(url),15000);
-}
-const LinkCodec=Object.freeze({canonical,decodePacket,parseFrame,base64url,unbase64url,buildURL});
+const aad=enc=>UTF8.encode('Aiovo|1|'+enc+'|p');
+async function pinKey(pin,salt,usage){const material=await crypto.subtle.importKey('raw',UTF8.encode(pin),'PBKDF2',false,['deriveKey']);return crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:310000,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,[usage]);}
+async function encryptPacket(packet,enc,pin){if(!CRYPTO_OK)fail('cryptoUnavailable');if(!/^[0-9]{6,12}$/.test(pin))fail('invalidPin');const salt=crypto.getRandomValues(new Uint8Array(16)),iv=crypto.getRandomValues(new Uint8Array(12)),key=await pinKey(pin,salt,'encrypt');const cipher=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad(enc),tagLength:128},key,packet));const payload=new Uint8Array(28+cipher.length);payload.set(salt);payload.set(iv,16);payload.set(cipher,28);return payload;}
+async function decryptFrame(frame,pin){if(!CRYPTO_OK)fail('cryptoUnavailable');if(!/^[0-9]{6,12}$/.test(pin))fail('unlockFail');try{const salt=frame.payload.subarray(0,16),iv=frame.payload.subarray(16,28),cipher=frame.payload.subarray(28),key=await pinKey(pin,salt,'decrypt');const clear=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv,additionalData:aad(frame.encoding),tagLength:128},key,cipher));return await decodePacket(clear,frame.encoding);}catch(_){fail('unlockFail');}}
+const LinkCodec=Object.freeze({canonical,preparePacket,decodePacket,parseFrame,base64url,unbase64url,buildURL});
 /* 09 · QR Byte/M：版本 1—40、RS 纠错、八掩码与整数模块 */
 const QR_ECC_M=[0,10,16,26,18,24,16,18,22,22,26,30,22,22,24,24,28,28,26,26,26,26,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28,28];
 const QR_BLOCKS_M=[0,1,1,1,2,2,4,4,4,5,5,5,8,9,9,10,10,11,13,14,16,17,17,18,20,21,23,25,26,28,29,31,33,35,37,38,40,43,45,47,49];
@@ -561,67 +438,34 @@ function releaseAsset(){if(!asset)return;const url=asset.url;asset=null;$('asset
 function closeDialog(id){if(!modal||modal.dialog.id!==id)return;const m=modal;modal=null;if(m.native&&typeof m.dialog.close==='function'){try{m.dialog.close();}catch(_){m.dialog.removeAttribute('open');}}else m.dialog.removeAttribute('open');m.dialog.classList.remove('dialog-fallback');$('modal-shade').hidden=true;const app=$('app-root');if('inert'in app)app.inert=false;for(const[el,value]of m.oldTabs){if(value===null)el.removeAttribute('tabindex');else el.setAttribute('tabindex',value);}app.removeAttribute('aria-hidden');document.documentElement.classList.remove('modal-open');if(id==='asset-dialog')releaseAsset();if(m.returnTo&&m.returnTo.isConnected)focus(m.returnTo);}
 function showAsset(blob,filename,qr=false){if(!blob||!blob.size)fail('pngFailed');if(asset)releaseAsset();const url=URL.createObjectURL(blob);asset={blob,filename,url};$('asset-preview').src=url;$('asset-preview').alt=qr?'完整链接二维码 / Complete link QR':'完整祝福内页与主题短句 / Complete letter and theme phrase';$('asset-download').href=url;$('asset-download').download=filename;$('asset-open').href=url;let can=false;try{can=!!(navigator.share&&navigator.canShare&&typeof File==='function'&&navigator.canShare({files:[new File([blob],filename,{type:'image/png'})]}));}catch(_){}$('asset-share').hidden=!can;openDialog('asset-dialog');}
 /* 21 · 编辑器、不可变分享快照、迁移、复制及本地路由 */
-const state={mode:'editor',revision:0,route:0,snapshot:null,busy:false,pending:null,locked:null,undo:null,manualRitual:false,validation:null,status:null,estimateTimer:0,migration:null,migrationRevision:0,importRevision:0,qrURL:null,error:'badLink'};
+const state={mode:'editor',revision:0,route:0,snapshot:null,busy:false,pending:null,locked:null,undo:null,manualRitual:false,validation:null,status:null,estimateTimer:0,migration:null,migrationRevision:0,qrURL:null,error:'badLink'};
 function notify(key,args={}){state.status={key,args};$('global-status').textContent=tr(key,args);}
 function report(error){if(error instanceof CardError&&error.code==='stale')return;notify(error instanceof CardError?error.code:'badLink');}
 function safe(fn){return async e=>{try{await fn(e);}catch(error){report(error);}};}
 function options(select,items,prompt=null){const old=select.value;select.replaceChildren();if(prompt!==null){const o=E('option','',prompt);o.value='';select.append(o);}for(const[value,label]of items){const o=E('option','',label);o.value=value;select.append(o);}if(Array.from(select.options).some(o=>o.value===old))select.value=old;}
 function populateStyles(){options($('theme-input'),Object.entries(THEMES).map(([id,s])=>[id,localized(s.name)]));const t=THEMES[$('theme-input').value]||THEMES.dy;options($('ritual-input'),Object.entries(RITUALS).map(([id,s])=>[id,(id===t.defaultR?'● ':id===t.alternative?'○ ':'· ')+localized(s.name)]));options($('atmosphere-input'),t.atmos.map((a,i)=>[i?'b':'a',localized(a)]));$('recommendation').textContent=tr('recommendation',{name:localized(RITUALS[t.defaultR].name),alt:localized(RITUALS[t.alternative].name)});}
-function populateTemplates(){const select=$('template-input'),old=select.value;select.replaceChildren();const prompt=E('option','',tr('chooseTemplate'));prompt.value='';select.append(prompt);for(const[id,s]of Object.entries(THEMES)){const group=E('optgroup');group.label=localized(s.name);for(const t of TEMPLATES.filter(t=>t.t===id)){const o=E('option','',t.id+' · '+t[uiLanguage]);o.value=t.id;o.dataset.bodyZh=t.zh;o.dataset.bodyEn=t.en;group.append(o);}select.append(group);}select.value=old||'';}
-function strings(){document.documentElement.lang=uiLanguage==='en'?'en':'zh-CN';for(const el of document.querySelectorAll('[data-i18n]'))el.textContent=tr(el.dataset.i18n);$('ui-language').textContent=uiLanguage==='zh'?'EN':'中文';$('ui-language').setAttribute('aria-label',uiLanguage==='zh'?'Switch tools to English':'切换工具界面为中文');populateStyles();populateTemplates();counts();if(state.status)$('global-status').textContent=tr(state.status.key,state.status.args);if(state.mode==='error')$('error-message').textContent=tr(state.error);if(state.validation)$('validation-error').textContent=tr(state.validation.code)+' '+tr('invalidPreview');if(state.snapshot)renderSnapshot(false);$('file-status').textContent='';$('preview-title').textContent=tr(state.mode==='receive'?'received':'preview');$('qr-expand').textContent=tr($('qr-scroll').classList.contains('expanded')?'qrCollapse':'qrExpand');if(renderer)renderer.refreshLabels();buttons();}
+function populateTemplates(){const select=$('template-input'),old=select.value;select.replaceChildren();const prompt=E('option','',tr('chooseTemplate'));prompt.value='';select.append(prompt);for(const[id,s]of Object.entries(THEMES)){const group=E('optgroup');group.label=localized(s.name);for(const t of TEMPLATES.filter(t=>t.t===id)){const o=E('option','',t.id+' · '+t[uiLanguage]);o.value=t.id;group.append(o);}select.append(group);}select.value=old||'';}
+function strings(){document.documentElement.lang=uiLanguage==='en'?'en':'zh-CN';for(const el of document.querySelectorAll('[data-i18n]'))el.textContent=tr(el.dataset.i18n);$('ui-language').textContent=uiLanguage==='zh'?'EN':'中文';$('ui-language').setAttribute('aria-label',uiLanguage==='zh'?'Switch tools to English':'切换工具界面为中文');populateStyles();populateTemplates();counts();if(state.status)$('global-status').textContent=tr(state.status.key,state.status.args);if(state.mode==='error')$('error-message').textContent=tr(state.error);if(state.validation)$('validation-error').textContent=tr(state.validation.code)+' '+tr('invalidPreview');if(state.snapshot)renderSnapshot(false);$('preview-title').textContent=tr(state.mode==='receive'?'received':'preview');$('qr-expand').textContent=tr($('qr-scroll').classList.contains('expanded')?'qrCollapse':'qrExpand');if(renderer)renderer.refreshLabels();buttons();}
 function counts(){const to=lf($('to-input').value),from=lf($('from-input').value),body=lf($('body-input').value);$('to-count').textContent=tr('nameCount',{n:points(to)});$('from-count').textContent=tr('nameCount',{n:points(from)});$('body-count').textContent=tr('bodyCount',{n:points(body),lines:linesIn(body)});}
-function buttons(){const ready=!!state.snapshot;$('generate').disabled=state.busy;$('copy').disabled=!ready||state.busy;$('qr-open').disabled=!ready||state.busy;$('system-share').disabled=!ready||state.busy||!navigator.share;$('system-share').title=navigator.share?'':tr('shareUnavailable');$('export-file').disabled=state.busy;$('import-file').disabled=state.busy;$('template-apply').disabled=!$('template-input').value||!$('template-language').value;$('template-undo').disabled=state.undo===null;}
+function buttons(){const ready=!!state.snapshot;$('generate').disabled=state.busy;$('copy').disabled=!ready||state.busy;$('qr-open').disabled=!ready||state.busy;$('system-share').disabled=!ready||state.busy||!navigator.share;$('system-share').title=navigator.share?'':tr('shareUnavailable');$('pin-enabled').disabled=!CRYPTO_OK;$('pin-input').disabled=!CRYPTO_OK||!$('pin-enabled').checked;$('crypto-note').hidden=CRYPTO_OK;$('template-apply').disabled=!$('template-input').value||!$('template-language').value;$('template-undo').disabled=state.undo===null;}
 function clearSnapshot(){state.snapshot=null;state.qrURL=null;$('share-panel').hidden=true;$('share-link').value='';if(modal&&modal.dialog.id==='qr-dialog')closeDialog('qr-dialog');$('qr-canvas').width=1;$('qr-canvas').height=1;buttons();}
-function validEdit(render=true){counts();for(const id of['to-input','from-input','body-input'])$(id).removeAttribute('aria-invalid');try{const model=modelFromForm();state.validation=null;$('validation-error').hidden=true;if(render&&renderer)renderer.update(model);return model;}catch(error){state.validation=error instanceof CardError?error:new CardError('invalidModel');$('validation-error').hidden=false;$('validation-error').textContent=tr(state.validation.code)+' '+tr('invalidPreview');if(state.validation.field&&$(state.validation.field))$(state.validation.field).setAttribute('aria-invalid','true');return null;}}
-function estimateSoon(){clearTimeout(state.estimateTimer);const revision=state.revision;state.estimateTimer=setTimeout(async()=>{if(state.mode!=='editor')return;let model;try{model=modelFromForm();}catch(_){$('link-meter').textContent=tr('invalidPreview');return;}const url=canonicalShareURL($('public-theme').checked?model.t:null);let fileBytes='—';try{fileBytes=(await serializeCardFile(model,'1970-01-01T00:00:00.000Z')).bytes.length;}catch(_){}if(revision!==state.revision||state.mode!=='editor')return;$('link-meter').textContent=tr('estimate',{chars:url.length,urlBytes:UTF8.encode(url).length,fileBytes});},250);}
+function validEdit(render=true){counts();for(const id of['to-input','from-input','body-input','pin-input'])$(id).removeAttribute('aria-invalid');try{const model=modelFromForm();state.validation=null;$('validation-error').hidden=true;if(render&&renderer)renderer.update(model);return model;}catch(error){state.validation=error instanceof CardError?error:new CardError('invalidModel');$('validation-error').hidden=false;$('validation-error').textContent=tr(state.validation.code)+' '+tr('invalidPreview');if(state.validation.field&&$(state.validation.field))$(state.validation.field).setAttribute('aria-invalid','true');return null;}}
+function estimateSoon(){clearTimeout(state.estimateTimer);const revision=state.revision;state.estimateTimer=setTimeout(async()=>{if(state.mode!=='editor')return;let model;try{model=modelFromForm();}catch(_){$('link-meter').textContent=tr('invalidPreview');return;}try{const prepared=await preparePacket(model);if(revision!==state.revision||state.mode!=='editor')return;const n=prepared.packet.length+($('pin-enabled').checked?44:0),hashLength=9+Math.ceil(n*4/3),root=siteURL($('public-theme').checked?model.t:null).href,chars=root.length+hashLength;$('link-meter').textContent=tr(chars>4096?'estimateLong':'estimate',{n:chars});}catch(_){if(revision===state.revision)$('link-meter').textContent=tr('invalidModel');}},250);}
 function dirty(){if(state.mode!=='editor')return;state.revision++;clearSnapshot();if(modal&&modal.dialog.id==='asset-dialog')closeDialog('asset-dialog');Hub.add('editor-update',()=>{if(state.mode==='editor')validEdit(true);return false;});estimateSoon();}
-function setMode(mode){state.mode=mode;const visible=mode==='editor'||mode==='receive';$('workspace').hidden=!visible;$('workspace').classList.toggle('is-receive',mode==='receive');$('editor').hidden=mode!=='editor';$('hero').hidden=mode!=='editor';$('error-panel').hidden=mode!=='error';$('share-actions').hidden=!visible;$('generate').hidden=mode!=='editor';$('gift').hidden=mode!=='receive';$('preview-title').textContent=tr(mode==='receive'?'received':'preview');if(!visible)$('share-panel').hidden=true;}
+function setMode(mode){state.mode=mode;const visible=mode==='editor'||mode==='receive';$('workspace').hidden=!visible;$('workspace').classList.toggle('is-receive',mode==='receive');$('editor').hidden=mode!=='editor';$('hero').hidden=mode!=='editor';$('unlock-panel').hidden=mode!=='unlock';$('error-panel').hidden=mode!=='error';$('share-actions').hidden=!visible;$('generate').hidden=mode!=='editor';$('gift').hidden=mode!=='receive';$('preview-title').textContent=tr(mode==='receive'?'received':'preview');if(!visible)$('share-panel').hidden=true;}
 function newRenderer(model,phase){if(renderer)renderer.dispose();renderer=new CardRenderer($('stage'));renderer.mount(model,phase);}
-function freshEditor(theme='dy',language='zh',clear=true){state.route++;state.revision++;state.undo=null;state.manualRitual=false;state.validation=null;state.status=null;clearTimeout(state.estimateTimer);Hub.remove('editor-update');clearSnapshot();$('to-input').value='';$('body-input').value='';$('from-input').value='';$('public-theme').checked=false;$('validation-error').hidden=true;$('global-status').textContent='';$('file-status').textContent='';setMode('editor');populateStyles();$('theme-input').value=own(THEMES,theme)?theme:'dy';populateStyles();$('ritual-input').value=THEMES[$('theme-input').value].defaultR;$('atmosphere-input').value='a';$('card-language').value=language==='en'?'en':'zh';$('template-input').value='';$('template-language').value='';const m=modelFromForm();newRenderer(m,'reading');strings();estimateSoon();if(clear)localAddress('');}
-function renderSnapshot(show=true){const s=state.snapshot;if(!s)return;if(show)$('share-panel').hidden=false;$('share-link').value=s.url;$('share-length').textContent=tr('lengthGood',{n:s.budget.chars,b:s.budget.bytes,f:s.fileBytes});$('share-security').textContent=tr('plain');$('share-qr-note').textContent=s.budget.qr?tr('qrBudget',{n:s.budget.bytes}):tr('qrCapacity');$('link-meter').textContent=tr('lengthGood',{n:s.budget.chars,b:s.budget.bytes,f:s.fileBytes});buttons();}
-function applyImportedModel(model){
- state.route++;state.revision++;state.undo=null;state.manualRitual=true;state.validation=null;clearSnapshot();
- setMode('editor');
- $('to-input').value=model.to;$('body-input').value=model.b;$('from-input').value=model.from;
- $('theme-input').value=model.t;populateStyles();
- $('ritual-input').value=model.r;$('atmosphere-input').value=model.a;$('card-language').value=model.l;
- $('template-input').value='';$('template-language').value='';
- $('validation-error').hidden=true;
- newRenderer(model,'reading');counts();buttons();estimateSoon();localAddress('');
-}
-async function exportCardFile(){
- const model=state.mode==='editor'?validEdit(true):(state.snapshot&&state.snapshot.model);
- if(!model)throw(state.validation||new CardError('badLink'));
- const file=await serializeCardFile(model);
- downloadBytes(file.bytes,file.filename);
- $('file-status').textContent=tr('fileExported',{n:file.bytes.length});
- notify('fileExported',{n:file.bytes.length});
- return file;
-}
-async function importCardFile(file){
- if(!file)fail('fileRead');
- const ticket=++state.importRevision,revision0=state.revision,route0=state.route,mode0=state.mode;
- const guard=()=>{if(ticket!==state.importRevision)fail('stale');if(revision0!==state.revision||route0!==state.route||mode0!==state.mode)fail('importStale');};
- if(file.size>CARD_FILE.maxBytes)fail('fileTooLarge');
- let bytes;try{bytes=new Uint8Array(await file.arrayBuffer());}catch(_){guard();fail('fileRead');}
- guard();
- let parsed;try{parsed=await parseCardFileBytes(bytes);}catch(e){guard();throw e;}
- guard();
- applyImportedModel(parsed.model);
- $('file-status').textContent=tr('fileImported');
- notify('fileImported');
- return parsed;
-}
-async function generate(){if(state.mode!=='editor'||state.busy)return;Hub.remove('editor-update');const model=validEdit(true);if(!model)throw state.validation;const theme=$('public-theme').checked?model.t:null;const revision=state.revision,ticket=state.route;state.busy=true;clearSnapshot();buttons();notify('working');try{const url=canonicalShareURL(theme),limits=budget(url);let fileBytes='—';try{fileBytes=(await serializeCardFile(model)).bytes.length;}catch(_){}if(revision!==state.revision||ticket!==state.route||state.mode!=='editor')fail('stale');state.snapshot=Object.freeze({model,url,budget:limits,fileBytes,revision});localAddress('');renderSnapshot(true);notify('createdPlain');}finally{state.busy=false;buttons();}}
+function freshEditor(theme='dy',language='zh',clear=true){state.route++;state.revision++;state.locked=null;state.undo=null;state.manualRitual=false;state.validation=null;state.status=null;clearTimeout(state.estimateTimer);Hub.remove('editor-update');clearSnapshot();$('to-input').value='';$('body-input').value='';$('from-input').value='';$('pin-input').value='';$('unlock-pin').value='';$('pin-enabled').checked=false;$('public-theme').checked=false;$('unlock-error').hidden=true;$('validation-error').hidden=true;$('global-status').textContent='';setMode('editor');populateStyles();$('theme-input').value=own(THEMES,theme)?theme:'dy';populateStyles();$('ritual-input').value=THEMES[$('theme-input').value].defaultR;$('atmosphere-input').value='a';$('card-language').value=language==='en'?'en':'zh';$('template-input').value='';$('template-language').value='';const m=modelFromForm();newRenderer(m,'reading');strings();estimateSoon();if(clear)localAddress('');}
+function renderSnapshot(show=true){const s=state.snapshot;if(!s)return;if(show)$('share-panel').hidden=false;$('share-link').value=s.url;$('share-length').textContent=tr(s.budget.long?'lengthLong':'lengthGood',{n:s.budget.chars});$('share-security').textContent=tr(s.encrypted?'encrypted':'plain');$('share-qr-note').textContent=s.budget.qr?tr('qrBudget',{n:s.budget.bytes}):tr('qrCapacity');$('link-meter').textContent=tr(s.budget.long?'lengthLong':'lengthGood',{n:s.budget.chars});buttons();}
+async function generate(){if(state.mode!=='editor'||state.busy)return;Hub.remove('editor-update');const model=validEdit(true);if(!model)throw state.validation;const usePin=$('pin-enabled').checked,theme=$('public-theme').checked?model.t:null;let pin=usePin?$('pin-input').value:'';if(usePin&&!CRYPTO_OK)fail('cryptoUnavailable');if(usePin&&!/^[0-9]{6,12}$/.test(pin)){$('pin-input').setAttribute('aria-invalid','true');fail('invalidPin');}const revision=state.revision,ticket=state.route;state.busy=true;clearSnapshot();buttons();notify('working');try{const prepared=await preparePacket(model),flag=usePin?'p':'n',payload=usePin?await encryptPacket(prepared.packet,prepared.encoding,pin):prepared.packet,hash='#d=1.'+prepared.encoding+'.'+flag+'.'+base64url(payload),url=buildURL(hash,theme),limits=budget(url);if(revision!==state.revision||ticket!==state.route||state.mode!=='editor')fail('stale');state.snapshot=Object.freeze({model,hash,url,encrypted:usePin,encoding:prepared.encoding,budget:limits,revision});localAddress(hash);renderSnapshot(true);notify(usePin?'created':'createdPlain');}finally{pin='';if(revision===state.revision)$('pin-input').value='';state.busy=false;buttons();}}
 function currentSnapshot(){const s=state.snapshot;if(!s)fail('needGenerate');return s;}
 async function copyText(text,field){try{if(navigator.clipboard&&navigator.clipboard.writeText){await navigator.clipboard.writeText(text);notify('copied');return;}}catch(_){}const active=document.activeElement,tmp=E('textarea');tmp.value=text;tmp.readOnly=true;tmp.style.position='fixed';tmp.style.top='0';tmp.style.left='0';tmp.style.opacity='0';document.body.append(tmp);focus(tmp);tmp.select();tmp.setSelectionRange(0,tmp.value.length);let copied=false;try{copied=document.execCommand('copy');}catch(_){}tmp.remove();if(copied){focus(active);notify('copied');}else{field.value=text;focus(field);field.select();field.setSelectionRange(0,field.value.length);notify('copyManual');}}
 function systemShare(){const s=currentSnapshot();renderSnapshot(true);if(!navigator.share){notify('shareUnavailable');return;}/* 不在点击与系统分享之间等待压缩或密钥派生。 */try{const task=navigator.share({title:'Aiovo · 纸间心意',text:uiLanguage==='zh'?'一张纸艺小卡，把心意送到。':'A little paper card, sent with care.',url:s.url});if(task&&task.catch)task.catch(e=>notify(e&&e.name==='AbortError'?'shareCanceled':'shareUnavailable'));}catch(_){notify('shareUnavailable');}}
 function showQR(){const s=currentSnapshot();renderSnapshot(true);if(!s.budget.qr){notify('qrCapacity');return;}const qr=makeQR(s.url);if(state.snapshot!==s)fail('stale');drawQR($('qr-canvas'),qr);state.qrURL=s.url;$('qr-info').textContent=tr('qrBudget',{n:s.budget.bytes})+' · Version '+qr.version+' · M';$('qr-scroll').classList.remove('expanded');$('qr-expand').textContent=tr('qrExpand');$('qr-expand').setAttribute('aria-pressed','false');openDialog('qr-dialog');}
 function showError(code){state.error=own(WORDS,code)?code:'badLink';state.locked=null;clearSnapshot();if(renderer){renderer.dispose();renderer=null;}setMode('error');$('error-message').textContent=tr(state.error);$('global-status').textContent='';state.status=null;}
-async function receive(model,ticket=state.route){const revision0=state.revision;clearSnapshot();setMode('receive');newRenderer(model,'ritual');const url=canonicalShareURL(publicThemeOf(new URL(location.href)));let fileBytes='—';try{fileBytes=(await serializeCardFile(model)).bytes.length;}catch(_){}if(ticket!==state.route||revision0!==state.revision||state.mode!=='receive')return;state.snapshot=Object.freeze({model,url,budget:budget(url),fileBytes,revision:state.revision});localAddress('');/* legacy read-only, then clear + normalize to canonical entry */strings();$('share-panel').hidden=true;buttons();}
-async function route(hash=location.hash){const ticket=++state.route;state.revision++;const revision0=state.revision;clearSnapshot();clearTimeout(state.estimateTimer);Hub.remove('editor-update');if(renderer){renderer.dispose();renderer=null;}if(!hash){freshEditor('dy','zh',false);return;}if(hash.length>4096){showError('resource');return;}if(!/^#d=[A-Za-z0-9._-]+$/.test(hash)){showError('badLink');return;}try{const frame=parseFrame(hash);if(frame.flag==='p'){showError('unsupported');return;}const model=await decodePacket(frame.payload,frame.encoding);if(ticket!==state.route||revision0!==state.revision)return;await receive(model,ticket);}catch(e){if(ticket===state.route&&revision0===state.revision)showError(e instanceof CardError?e.code:'badLink');}}
+function receive(model,frame,url){clearSnapshot();setMode('receive');newRenderer(model,'ritual');state.snapshot=Object.freeze({model,hash:frame.hash,url,encrypted:frame.flag==='p',encoding:frame.encoding,budget:budget(url),revision:state.revision});strings();$('share-panel').hidden=true;buttons();}
+async function route(hash=location.hash){const ticket=++state.route;state.revision++;state.locked=null;clearSnapshot();clearTimeout(state.estimateTimer);Hub.remove('editor-update');if(renderer){renderer.dispose();renderer=null;}$('unlock-pin').value='';$('pin-input').value='';$('unlock-error').hidden=true;const params=new URLSearchParams(hash.replace(/^#/,''));if(!hash||!params.has('d')){freshEditor('dy','zh',false);return;}try{const frame=parseFrame(hash),url=buildURL(frame.hash,publicThemeOf(new URL(location.href)));budget(url);if(frame.flag==='p'){if(ticket!==state.route)return;state.locked={frame,url,ticket,busy:false};setMode('unlock');$('unlock-button').disabled=!CRYPTO_OK;if(!CRYPTO_OK){$('unlock-error').textContent=tr('cryptoUnavailable');$('unlock-error').hidden=false;}return;}const model=await decodePacket(frame.payload,frame.encoding);if(ticket!==state.route)return;receive(model,frame,url);}catch(e){if(ticket===state.route)showError(e instanceof CardError?e.code:'badLink');}}
 function openMigration(){state.migration=null;state.migrationRevision++;$('old-link').value='';$('migrated-link').value='';$('migration-output').hidden=true;$('migration-error').hidden=true;openDialog('migration-dialog');}
-async function migrate(){const ticket=++state.migrationRevision;state.migration=null;$('migration-output').hidden=true;$('migration-error').hidden=true;const input=$('old-link').value.trim();if(input.length>16384)fail('resource');let hash,theme=null;if(input.startsWith('#'))hash=input;else{let url;try{url=new URL(input);}catch(_){fail('badLink');}if(!['http:','https:','file:'].includes(url.protocol)||url.username||url.password)fail('badLink');hash=url.hash;theme=publicThemeOf(url);}if(hash.length>4096)fail('resource');if(!/^#d=[A-Za-z0-9._-]+$/.test(hash))fail('badLink');const frame=parseFrame(hash);if(frame.flag==='p')fail('unsupported');const model=await decodePacket(frame.payload,frame.encoding);const file=await serializeCardFile(model);const reparsed=await parseCardFileBytes(file.bytes);const before=cardFields(model);for(const k of CARD_FIELD_KEYS)if(reparsed.card[k]!==before[k])fail('fileIntegrity');const url=canonicalShareURL(theme),limits=budget(url);if(ticket!==state.migrationRevision)fail('stale');state.migration=Object.freeze({url,fileBytes:file.bytes,filename:file.filename,model:reparsed.model,digest:file.digest});$('migrated-link').value=url;$('migration-length').textContent=tr('migrationFile',{f:file.bytes.length,n:limits.chars,b:limits.bytes});$('migration-output').hidden=false;notify('migrated');}
+async function migrate(){const ticket=++state.migrationRevision;state.migration=null;$('migration-output').hidden=true;$('migration-error').hidden=true;const input=$('old-link').value.trim();if(input.length>16384)fail('resource');let hash,theme=null;if(input.startsWith('#'))hash=input;else{let url;try{url=new URL(input);}catch(_){fail('badLink');}if(!['http:','https:','file:'].includes(url.protocol)||url.username||url.password)fail('badLink');hash=url.hash;theme=publicThemeOf(url);}const frame=parseFrame(hash);if(frame.flag==='n')await decodePacket(frame.payload,frame.encoding);const url=buildURL(frame.hash,theme),limits=budget(url);if(ticket!==state.migrationRevision)fail('stale');state.migration=Object.freeze({url,hash:frame.hash,budget:limits});$('migrated-link').value=url;$('migration-length').textContent=tr(limits.long?'lengthLong':'lengthGood',{n:limits.chars});$('migration-output').hidden=false;notify('migrated');}
 /* 22 · 启动、稳定事件绑定及离开页面后的完整清理 */
 const appLife=new Life();
 function boot(){
@@ -663,7 +507,7 @@ function boot(){
     await generate();
   }));
 
-  for(const id of ['to-input','from-input','body-input']){
+  for(const id of ['to-input','from-input','body-input','pin-input']){
     on($(id),'input',()=>dirty());
   }
   on($('theme-input'),'change',()=>{
@@ -681,6 +525,11 @@ function boot(){
   for(const id of ['atmosphere-input','card-language','public-theme']){
     on($(id),'change',()=>dirty());
   }
+  on($('pin-enabled'),'change',()=>{
+    if(!CRYPTO_OK)$('pin-enabled').checked=false;
+    buttons();
+    dirty();
+  });
 
   const refreshTemplateButtons=()=>buttons();
   on($('template-input'),'change',refreshTemplateButtons);
@@ -793,17 +642,8 @@ function boot(){
   };
   on($('brand'),'click',()=>makeNewCard('dy'));
   on($('error-new'),'click',()=>makeNewCard('dy'));
+  on($('unlock-new'),'click',()=>makeNewCard('dy'));
   on($('migration-open'),'click',()=>openMigration());
-  on($('export-file'),'click',safe(async()=>{await exportCardFile();}));
-  on($('import-file'),'click',()=>$('import-input').click());
-  on($('import-input'),'change',async event=>{
-    const input=event.target,file=input.files&&input.files[0];
-    try{await importCardFile(file);}
-    catch(error){if(!(error instanceof CardError&&error.code==='stale')){
-      const code=error instanceof CardError?error.code:'fileRead';
-      $('file-status').textContent=tr(code);notify(code);}}
-    finally{input.value='';}
-  });
   on($('error-paste'),'click',()=>openMigration());
   on($('ui-language'),'click',()=>{
     uiLanguage=uiLanguage==='zh'?'en':'zh';
@@ -819,6 +659,30 @@ function boot(){
     makeNewCard(renderer&&renderer.model?renderer.model.t:'dy');
   });
 
+  on($('unlock-form'),'submit',async event=>{
+    event.preventDefault();
+    const lock=state.locked;
+    if(state.mode!=='unlock'||!lock||lock.busy)return;
+    lock.busy=true;
+    $('unlock-error').hidden=true;
+    $('unlock-button').disabled=true;
+    try{
+      const model=await decryptFrame(lock.frame,$('unlock-pin').value);
+      if(state.locked!==lock||state.route!==lock.ticket)return;
+      $('unlock-pin').value='';
+      state.locked=null;
+      uiLanguage=model.l;
+      receive(model,lock.frame,lock.url);
+    }catch(_){
+      if(state.locked===lock&&state.route===lock.ticket){
+        $('unlock-error').textContent=tr(CRYPTO_OK?'unlockFail':'cryptoUnavailable');
+        $('unlock-error').hidden=false;
+      }
+    }finally{
+      if(state.locked===lock)lock.busy=false;
+      $('unlock-button').disabled=!CRYPTO_OK;
+    }
+  });
 
   on($('old-link'),'input',()=>{
     state.migrationRevision++;
@@ -843,10 +707,6 @@ function boot(){
       button.disabled=wasDisabled;
     }
   });
-  on($('migration-download'),'click',safe(async()=>{
-    if(!state.migration)fail('badLink');
-    downloadBytes(state.migration.fileBytes,state.migration.filename);
-  }));
   on($('migration-copy'),'click',safe(async()=>{
     if(!state.migration)fail('badLink');
     await copyText(state.migration.url,$('migrated-link'));
@@ -854,10 +714,12 @@ function boot(){
   on($('migration-visit'),'click',safe(async()=>{
     const migration=state.migration;
     if(!migration)fail('badLink');
+    const url=migration.url;
+    const hash=migration.hash;
+    if(!url||!hash)fail('badLink');
     closeDialog('migration-dialog');
-    applyImportedModel(migration.model);
-    $('file-status').textContent=tr('fileImported');
-    notify('fileImported');
+    localAddress(hash);
+    await route(hash);
   }));
 
   document.querySelectorAll('[data-close]').forEach(button=>{
@@ -1136,7 +998,7 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
   const canvasCommands=[],deferredPaints=new Set();
   let activeRAF=null,nativePaintAction=null,motionStageObserver=null;
   let flushingPaint=false,replayingPaint=false,motionNoticeDepth=0;
-  let hostShare=null,observedHostURL='',hostShareSeen=false,hostShareWrite=false,hostWriteSerial=0,hostLastWriteSerial=0,hostLastWriteURL='',hostLastWriteNode=null,hostLastWriteEffective=false,hostLastWriteKind='',hostLastWriteAttr='',hostLastWriteStructureSerial=-1,hostLastWriteNativeSerial=-1,hostLastWriteSourceSerial=-1,hostStructureSerial=0,hostNativeSerial=0,hostSourceSerial=0,hostCandidateSerial=0,hostEligibilitySerial=0,hostLastWriteEligibilitySerial=-1,hostValueSerialBump=false,hostGeneration=null,hostGenerationSerial=0;const hostWriteFlushers=new Set();const hostSourceRelevant=r=>{const t=r.target;if(!t)return false;if(r.attributeName==='readonly')return (t instanceof HTMLInputElement||t instanceof HTMLTextAreaElement)&&(/share|link/i.test(t.id||'')||t.hasAttribute&&t.hasAttribute('data-share-url'));if(r.attributeName==='id')return (t instanceof HTMLInputElement||t instanceof HTMLTextAreaElement)&&(t.readOnly&&(/share|link/i.test(r.oldValue||'')||/share|link/i.test(t.id||''))||shareIds.includes(r.oldValue)||shareIds.includes(t.id));if(r.attributeName==='data-share-url')return !hostGeneration||(t!==hostGeneration.sourceNode&&t!==hostGeneration.leafNode&&t!==hostGeneration.nativeNode);return false;};const hostSourceBatch=records=>{const ro=new Set(records.filter(r=>r.attributeName==='readonly').map(r=>r.target));return records.filter(r=>hostSourceRelevant(r)||((r.attributeName==='id'||r.attributeName==='readonly')&&ro.has(r.target)&&(r.target instanceof HTMLInputElement||r.target instanceof HTMLTextAreaElement)&&records.some(x=>x.target===r.target&&x.attributeName==='id'&&(/share|link/i.test(x.oldValue||'')||/share|link/i.test(x.target.id||''))))).length;};const hostReadonlyObserver=new MutationObserver(records=>{const n=hostSourceBatch(records);hostSourceSerial+=n;hostEligibilitySerial+=n;});hostReadonlyObserver.observe(document.documentElement,{subtree:true,attributes:true,attributeOldValue:true,attributeFilter:['readonly','id','data-share-url']});hostWriteFlushers.add(()=>{const n=hostSourceBatch(hostReadonlyObserver.takeRecords());hostSourceSerial+=n;hostEligibilitySerial+=n;});const hostMoveObserver=new MutationObserver(records=>{for(const r of records)for(const n of[...r.addedNodes,...r.removedNodes]){if(n.nodeType!==1||!hostGeneration)continue;const hit=[hostGeneration.sourceNode,hostGeneration.leafNode,hostGeneration.nativeNode].filter(Boolean);const cand=n.hasAttribute&&n.hasAttribute('data-share-url')||shareIds.includes(n.id)||(n instanceof HTMLInputElement&&n.readOnly&&/share|link/i.test(n.id||'')||n instanceof HTMLTextAreaElement&&n.readOnly&&/share/i.test(n.id||''))||n.querySelector&&!!n.querySelector('[data-share-url],input[readonly][id*="share"],textarea[readonly][id*="share"],input[readonly][id*="link"]');if(cand||hit.some(t=>n===t||n.contains(t))){hostStructureSerial++;hostSourceSerial++;if(cand&&!hit.some(t=>n===t||n.contains(t)))hostCandidateSerial++;if(hostGeneration.nativeNode&&(n===hostGeneration.nativeNode||n.contains(hostGeneration.nativeNode)))hostNativeSerial++;}}});hostMoveObserver.observe(document.documentElement,{subtree:true,childList:true});hostWriteFlushers.add(()=>{const records=hostMoveObserver.takeRecords();for(const r of records)for(const n of[...r.addedNodes,...r.removedNodes]){if(n.nodeType!==1||!hostGeneration)continue;const hit=[hostGeneration.sourceNode,hostGeneration.leafNode,hostGeneration.nativeNode].filter(Boolean);const cand=n.hasAttribute&&n.hasAttribute('data-share-url')||shareIds.includes(n.id)||(n instanceof HTMLInputElement&&n.readOnly&&/share|link/i.test(n.id||'')||n instanceof HTMLTextAreaElement&&n.readOnly&&/share/i.test(n.id||''))||n.querySelector&&!!n.querySelector('[data-share-url],input[readonly][id*="share"],textarea[readonly][id*="share"],input[readonly][id*="link"]');if(cand||hit.some(t=>n===t||n.contains(t))){hostStructureSerial++;hostSourceSerial++;if(cand&&!hit.some(t=>n===t||n.contains(t)))hostCandidateSerial++;if(hostGeneration.nativeNode&&(n===hostGeneration.nativeNode||n.contains(hostGeneration.nativeNode)))hostNativeSerial++;}}});
+  let hostShare=null,observedHostURL='',hostShareSeen=false,hostShareWrite=false,hostGeneration=null,hostGenerationSerial=0;
   const incoming=null;
   const iconPaths={
     check:['M5 12l4.5 5L19 7'],copy:['M9 8V4h11v12h-4','M4 8h11v12H4Z'],
@@ -1718,7 +1580,7 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
         removed.add(cls);n.classList.remove(cls);
       }
 
-      /* 不接管原站生成器，不转发 click，不触碰旧版入站、QR 或 PNG。
+      /* 不接管原站生成器，不转发 click，不触碰 #d、PIN、QR 或 PNG。
          仅在正文发生变化时解除有效表单上的陈旧禁用；不轮询重启生成中按钮。 */
       const busy=!!button.closest('[aria-busy="true"]')||button.dataset.busy==='true'||button.dataset.loading==='true'||
         button.matches('.is-loading,.loading,[data-state="loading"]')||
@@ -1865,10 +1727,7 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     try{picker.source.dispatchEvent(event)}catch{fail();return}
     if(!valid())return;if(event.defaultPrevented||tx.committed){if(tx.committed)finish();return}
     try{
-      const base=parts(record.option),editor=messageEditor(),target=stageMessage();
-      const tplLang=document.getElementById('template-language')?.value;
-      const localizedBody=tplLang==='en'?record.option.dataset.bodyEn:tplLang==='zh'?record.option.dataset.bodyZh:null;
-      const p=localizedBody!=null?{...base,body:localizedBody,hasBody:true}:base;
+      const p=parts(record.option),editor=messageEditor(),target=stageMessage();
       if(!p.hasBody||!editor&&!target)throw new Error('template-body-unavailable');
       if(commit(()=>{
         if(editor)writeField(editor,p.body);
@@ -1900,9 +1759,6 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
   }
   function findSource(){const nodes=nativeShareSources();return nodes.find(n=>sourceURL(n))||nodes[0]||null}
   function sourceURL(n){if(!n)return '';if(n instanceof HTMLInputElement||n instanceof HTMLTextAreaElement)return httpURL(n.value);if(n instanceof HTMLAnchorElement)return httpURL(n.getAttribute('href'));const data=n.getAttribute('data-share-url')||n.getAttribute('data-url');if(data)return httpURL(data);const child=n.querySelector('input,textarea,a[href]');return child?sourceURL(child):httpURL(n.textContent)}
-  function sourceLeaf(n){if(!n)return null;if(n instanceof HTMLInputElement||n instanceof HTMLTextAreaElement||n instanceof HTMLAnchorElement)return n;const data=n.getAttribute('data-share-url')||n.getAttribute('data-url');if(data)return n;return n.querySelector('input,textarea,a[href]')||n;}
-  function writeMatchesSource(sourceNode){return !!sourceNode&&(hostLastWriteNode===sourceNode||hostLastWriteNode===sourceLeaf(sourceNode)&&sourceNode.contains(hostLastWriteNode));}
-  function writeKindOK(){if(!hostGeneration)return true;if(hostLastWriteKind==='diff'){const leaf=sourceLeaf(findSource());return hostGeneration.slot===''&&(hostLastWriteNode===hostGeneration.sourceNode||hostLastWriteNode===hostGeneration.leafNode)&&hostStructureSerial===hostGeneration.structureSerial&&hostLastWriteSourceSerial===hostGeneration.sourceSerial&&hostSourceSerial===hostGeneration.sourceSerial&&!!leaf&&!(leaf instanceof HTMLInputElement)&&!(leaf instanceof HTMLTextAreaElement)&&!(leaf.getAttribute&&leaf.getAttribute('data-share-url'))&&!(leaf.getAttribute&&leaf.getAttribute('data-url'))&&!(leaf instanceof HTMLAnchorElement);}if(hostLastWriteKind==='value')return hostLastWriteEligibilitySerial===hostGeneration.eligibilitySerial&&hostEligibilitySerial===hostGeneration.eligibilitySerial&&(hostLastWriteNode===hostGeneration.nativeNode?hostLastWriteNativeSerial===hostNativeSerial&&hostLastWriteNativeSerial>=hostGeneration.nativeSerial&&hostCandidateSerial===hostGeneration.candidateSerial:(hostLastWriteNode===hostGeneration.sourceNode||hostLastWriteNode===hostGeneration.leafNode)&&hostLastWriteStructureSerial===hostGeneration.structureSerial&&hostStructureSerial===hostGeneration.structureSerial);return hostLastWriteKind!=='attr'||(hostLastWriteNode===hostGeneration.sourceNode||hostLastWriteNode===hostGeneration.leafNode)&&hostStructureSerial===hostGeneration.structureSerial&&hostLastWriteAttr===hostGeneration.slot&&hostLastWriteSourceSerial===hostGeneration.sourceSerial&&hostSourceSerial===hostGeneration.sourceSerial;}
   function editorNodes(){
     const shareSource=findSource();return [...document.querySelectorAll('input,textarea,select,[contenteditable="true"]')].filter(n=>!owned(n)&&n!==shareSource&&!shareSource?.contains(n)&&!shareIds.includes(n.id)&&!n.closest('[data-preview-ignore-state],[data-share-section],#share-section,#share-panel,#share-area,.share-section,.share-panel,.share-box')&&!['button','submit','reset','password'].includes(n.type)&&!(n.type==='hidden'&&!n.hasAttribute('data-preview-field'))&&!n.readOnly);
   }
@@ -1918,80 +1774,75 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     if(typeof value!=='object'||value instanceof Node||value instanceof Blob||depth>10||seen.has(value))return undefined;
     seen.add(value);let out;if(Array.isArray(value))out=value.map(v=>plain(v,depth+1,seen)??null);else{out=Object.create(null);for(const key of Object.keys(value).sort()){if(['__proto__','constructor','prototype','revision','renderRevision','renderedAt','updatedAt','timestamp'].includes(key))continue;const v=plain(value[key],depth+1,seen);if(v!==undefined)out[key]=v}}seen.delete(value);return out;
   }
+  function pinState(h={}){
+    const nodes=[...document.querySelectorAll('input,select')].filter(n=>{
+      if(owned(n))return false;
+      const key=[n.id,n.name,n.dataset.previewField||''].join(' ').replace(/([a-z])([A-Z])/g,'$1 $2');
+      return n.type==='password'||/(?:^|[\s_-])(?:pin|pincode|passcode|password)(?:$|[\s_-])|pin(?:input|code|enabled|toggle|switch|check)/i.test(key);
+    });
+    const flags=nodes.filter(n=>n.type==='checkbox'||n.type==='radio');
+    const fields=nodes.filter(n=>n.type!=='checkbox'&&n.type!=='radio');
+    const security=h.security&&typeof h.security==='object'?h.security:{};
+    const explicit=h.pinEnabled===true||h.requiresPIN===true||h.requiresPin===true||h.passwordProtected===true||security.pinEnabled===true||security.requiresPIN===true;
+    const hostPIN=[h.pin,h.passcode,h.password,security.pin].some(value=>typeof value==='string'&&value.length>0);
+    const required=explicit||hostPIN||(flags.length?flags.some(n=>n.checked):fields.some(n=>fieldValue(n).length>0));
+    return {required,signature:JSON.stringify([required,nodes.map(n=>[n.id,n.name,n.type,n.type==='checkbox'||n.type==='radio'?n.checked:fieldValue(n)])])};
+  }
   function readState(){
     let h={};try{const result=adapter.getState?.();if(result&&typeof result==='object'&&typeof result.then!=='function')h=result}catch{}
     const titleEditor=first(titleSelectors),message=messageEditor(),theme=selected(document.getElementById('theme-input'));
     const title=String(h.title??((titleEditor?fieldValue(titleEditor):fieldValue(stageTitle()))||label(theme)||'专属贺卡'));
     const body=String(h.message??h.description??(message?fieldValue(message):fieldValue(stageMessage())));
-    const controls=editorNodes().map(controlData),host=plain(h)||{},contentControls=controls.filter(d=>d.id!=='template-input'),protection={required:false,signature:'[]'};
+    const controls=editorNodes().map(controlData),host=plain(h)||{},contentControls=controls.filter(d=>d.id!=='template-input'),protection=pinState(h);
     const semantic=contentControls.length||Object.keys(host).length?null:stage?[stage.textContent,[...stage.querySelectorAll('img,video')].map(n=>n.currentSrc||n.src||n.poster||'')]:null;
     return {title,message:body,hostState:h,host,controls,protection,fingerprint:JSON.stringify([title,body,host,contentControls,semantic,protection.signature])};
   }
-  function canonicalEntryURL(value){
+  function nativeSnapshotURL(value,requirePIN=false){
     const url=httpURL(value);if(!url)return '';
-    try{const parsed=new URL(url);
-      if(parsed.username||parsed.password)return '';
-      if(parsed.origin!=='https://aiovo.loc.cc'||parsed.pathname!=='/')return '';
-      if(parsed.hash!=='')return '';
-      if(parsed.search!==''&&!/^\?theme=[a-z]{2}$/.test(parsed.search))return '';
-      return parsed.href}catch{return ''}
+    try{const parsed=new URL(url);if(parsed.username||parsed.password||!/^#d=[^#&\s]+$/.test(parsed.hash))return '';if(requirePIN&&!/\.p\./.test(parsed.hash))return '';return parsed.href}catch{return ''}
+  }
+  function encryptedSnapshot(value){try{return /\.p\./.test(new URL(value,location.href).hash)}catch{return false}}
+  async function restoreIncoming(){
+    if(!/^#pv=/.test(location.hash))return;
+    const url=new URL(location.href);url.hash='';
+    try{history.replaceState(history.state,'',url.href)}catch{}
+    status('此预览链接已停用，请重新生成贺卡链接。');
   }
   function bindHostShareSources(){
     const sources=nativeShareSources(),nodes=new Set(sources);
     for(const source of sources)for(const child of source.querySelectorAll('input,textarea,a[href]'))if(!owned(child))nodes.add(child);
     for(const [node,off] of hostShareWatches)if(!nodes.has(node)){off();hostShareWatches.delete(node)}
     for(const node of nodes)if(!hostShareWatches.has(node)){
-      const bag=[];let lastNodeURL=sourceURL(node),lastLeaf=sourceLeaf(node);
-      const changed=(isValue,force=false,attrName='')=>{const u=sourceURL(node);
-        const kind=isValue?'value':force===true?'attr':force==='reject'?'reject':'diff';
-        if(kind!=='reject'&&(isValue||force||u!==lastNodeURL)&&!(kind==='diff'&&(sourceLeaf(node)!==node||lastLeaf!==node))){hostShareWrite=true;hostWriteSerial++;hostLastWriteSerial=hostWriteSerial;hostLastWriteURL=u;hostLastWriteNode=node;hostLastWriteKind=kind;hostLastWriteAttr=attrName;hostLastWriteStructureSerial=hostStructureSerial;hostLastWriteNativeSerial=hostNativeSerial;hostLastWriteSourceSerial=hostSourceSerial-(kind==='value'&&hostValueSerialBump?1:0);hostLastWriteEligibilitySerial=hostEligibilitySerial;hostValueSerialBump=false;hostLastWriteEffective=writeMatchesSource(findSource());}
-        lastNodeURL=u;lastLeaf=sourceLeaf(node);schedule();};
-      const valueChanged=()=>{hostValueSerialBump=!hostGeneration||((node!==hostGeneration.sourceNode&&node!==hostGeneration.leafNode)&&(node!==hostGeneration.nativeNode||httpURL(node.value)));if(hostValueSerialBump)hostSourceSerial++;changed(true);};valueChanged.pvNotifySame=true;
-      if(node instanceof HTMLInputElement||node instanceof HTMLTextAreaElement)bag.push(watchProperty(node,'value',valueChanged));
-      const selectedAttrs=()=>node instanceof HTMLAnchorElement?['href']:(node instanceof HTMLInputElement||node instanceof HTMLTextAreaElement)?[]:node.getAttribute('data-share-url')?['data-share-url']:node.getAttribute('data-url')?['data-url']:['data-share-url','data-url'];
-      const attrWrite=records=>{const names=[...new Set(records.filter(r=>r.type==='attributes'&&r.target===node).map(r=>r.attributeName))];if(!names.length)return '';if(names.length!==1||!selectedAttrs().includes(names[0]))return null;return names[0];};
-      const noteStructure=records=>{if(records.some(r=>r.type==='childList'&&[...r.addedNodes,...r.removedNodes].some(n=>n.nodeType===1)))hostStructureSerial++;};
-      const observer=new MutationObserver(records=>{noteStructure(records);const an=attrWrite(records);changed(false,an===null?'reject':!!an,an||'');});
-      const flushWrites=()=>{const records=observer.takeRecords();noteStructure(records);const an=attrWrite(records);changed(false,an===null?'reject':!!an,an||'');};
-      hostWriteFlushers.add(flushWrites);bag.push(()=>hostWriteFlushers.delete(flushWrites));
+      const bag=[],changed=()=>{hostShareWrite=true;schedule()};changed.pvNotifySame=true;
+      if('value' in node)bag.push(watchProperty(node,'value',changed));
+      const observer=new MutationObserver(changed);
       observer.observe(node,{subtree:true,childList:true,characterData:true,attributes:true,attributeFilter:['value','href','data-share-url','data-url']});
-      bag.push(()=>observer.disconnect());
-      if(node.parentElement){const noteParent=records=>{if(records.some(r=>r.type==='childList'&&([...r.addedNodes,...r.removedNodes].includes(node)))){hostStructureSerial++;if(shareIds.includes(node.id)||hostGeneration&&node===hostGeneration.nativeNode)hostNativeSerial++;}};
-        const parentObserver=new MutationObserver(records=>{noteParent(records);schedule();});
-        parentObserver.observe(node.parentElement,{childList:true});
-        const parentFlusher=()=>noteParent(parentObserver.takeRecords());
-        hostWriteFlushers.add(parentFlusher);
-        bag.push(()=>{hostWriteFlushers.delete(parentFlusher);parentObserver.disconnect();});}
-      hostShareWatches.set(node,()=>bag.forEach(off=>off()));
+      bag.push(()=>observer.disconnect());hostShareWatches.set(node,()=>bag.forEach(off=>off()));
     }
   }
   function beginHostGeneration(){
-    for(const flushWrites of [...hostWriteFlushers])flushWrites();
-    const next=readState();const ticketSource=findSource(),ticketLeaf=sourceLeaf(ticketSource);hostGeneration={id:(crypto.getRandomValues(new Uint32Array(4))).join('-')+'-'+(++hostGenerationSerial),fingerprint:next.fingerprint,revision,writeSerial:hostWriteSerial,structureSerial:hostStructureSerial,sourceNode:ticketSource,leafNode:ticketLeaf,nativeNode:shareIds.map(id=>document.getElementById(id)).find(Boolean)||null,nativeSerial:hostNativeSerial,sourceSerial:hostSourceSerial,candidateSerial:hostCandidateSerial,eligibilitySerial:hostEligibilitySerial,slot:ticketLeaf instanceof HTMLAnchorElement?'href':ticketLeaf&&ticketLeaf.getAttribute&&ticketLeaf.getAttribute('data-share-url')?'data-share-url':ticketLeaf&&ticketLeaf.getAttribute&&ticketLeaf.getAttribute('data-url')?'data-url':''};
+    const next=readState();hostGeneration={id:++hostGenerationSerial,fingerprint:next.fingerprint};
     observedHostURL=sourceURL(findSource());hostShareSeen=true;hostShareWrite=false;
-    status('正在生成入口链接…');
+    status('正在生成分享链接…');
   }
   function makeHostBundle(url){
-    const old=bundle?.revision===revision?bundle:null;
-    return Object.freeze({revision,url,localURL:url,title:current.title,description:current.message,protected:false,file:snapshot?.revision===revision?snapshot.file:null,imageURL:old?.imageURL||''});
+    const old=bundle?.revision===revision?bundle:null,protectedLink=encryptedSnapshot(url);
+    return Object.freeze({revision,url,localURL:url,title:current.title,description:current.message,protected:protectedLink,file:snapshot?.revision===revision?snapshot.file:null,imageURL:protectedLink?'':old?.imageURL||''});
   }
   function syncHostShare(next){
-    for(const flushWrites of [...hostWriteFlushers])flushWrites();
-    if(hostGeneration&&hostCandidateSerial!==hostGeneration.candidateSerial&&!hostGeneration.rebased){hostGeneration.rebased=true;const stale=hostGeneration;let tries=0;const tick=()=>{if(hostGeneration!==stale||tries++>6)return;const g=document.getElementById('generate');if(g)g.click();setTimeout(tick,400);};setTimeout(tick,1000);return;}
-    const sourceNode=findSource(),raw=sourceURL(sourceNode),url=canonicalEntryURL(raw);
-    if(hostGeneration&&(hostGeneration.fingerprint!==next.fingerprint||hostGeneration.revision!==revision)){hostGeneration=null;bundle=null;return}
-    const written=hostShareWrite;
+    const raw=sourceURL(findSource()),url=nativeSnapshotURL(raw,next.protection.required);
+    if(hostGeneration&&hostGeneration.fingerprint!==next.fingerprint){bundle=null;return}
+    const first=!hostShareSeen,changed=raw!==observedHostURL,written=hostShareWrite;
     hostShareSeen=true;observedHostURL=raw;hostShareWrite=false;
-    /* R4fix R4-06: share-ready only via a one-time explicit-generation ticket bound to the
-       current fingerprint+revision AND an actual host write after the ticket was issued.
-       First-seen/changed URL (legacy #d= receive, route change, import) never accepts;
-       an old bundle never revives without a fresh accepted generation. */
-    const themeOK=(()=>{try{const ts=new URL(url).searchParams.getAll('theme'),pt=document.getElementById('public-theme'),ti=document.getElementById('theme-input');return !!pt&&(pt.checked?!!ti&&ts.length===1&&ts[0]===ti.value:ts.length===0);}catch{return false}})();const accepted=!!url&&themeOK&&written&&!!hostGeneration&&hostGeneration.fingerprint===next.fingerprint&&hostGeneration.revision===revision&&hostLastWriteSerial>hostGeneration.writeSerial&&hostLastWriteURL===raw&&hostLastWriteEffective&&writeKindOK()&&writeMatchesSource(sourceNode);
-    if(accepted){hostShare={url,fingerprint:next.fingerprint};hostGeneration=null;bundle=makeHostBundle(url)}
-    else if(!(bundle?.revision===revision&&bundle.url===url&&hostShare?.url===url&&hostShare.fingerprint===next.fingerprint)){bundle=null;return}
-    if(accepted){
+    const accepted=!!url&&(first||changed||written&&hostGeneration?.fingerprint===next.fingerprint);
+    if(accepted){hostShare={url,fingerprint:next.fingerprint};hostGeneration=null}
+    if(!url||hostShare?.url!==url||hostShare.fingerprint!==next.fingerprint){bundle=null;return}
+    const wasReady=bundle?.revision===revision&&bundle.url===url;
+    if(!wasReady||accepted)bundle=makeHostBundle(url);
+    if(bundle.protected)publicImage=null;
+    if(accepted||!wasReady){
       for(const c of copies.values())c.reset();
-      status('入口链接已生成，可以复制或分享；完整卡片请导出卡片文件一起发送。');
+      status(bundle.protected?'链接已生成，接收方需输入 PIN 后查看。':'链接已生成，可以复制或分享。');
     }
   }
   function isQRButton(n){
@@ -2007,7 +1858,7 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
   }
   function readyBundle(){
     if(bundle?.revision!==revision||hostShare?.fingerprint!==current?.fingerprint)return null;
-    const url=canonicalEntryURL(sourceURL(findSource()));
+    const url=nativeSnapshotURL(sourceURL(findSource()),current?.protection.required);
     return url&&url===bundle.url?bundle:null;
   }
   function invalidateCapture(){coverDirty=true;captureId++;captureController?.abort();captureController=null;capturePromise=null;clearTimeout(captureTimer)}
@@ -2015,9 +1866,9 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     if(restoring)return;const next=readState();current=next;lastControlProbe=JSON.stringify(next.controls);
     if(next.fingerprint!==lastFingerprint){
       lastFingerprint=next.fingerprint;serial++;revision=session+'.'+serial;
-      invalidateCapture();publishController?.abort();publishController=null;snapshot=null;publicImage=null;fileShareFailed=false;bundle=null;hostGeneration=null;hostShare=null;
+      invalidateCapture();publishController?.abort();publishController=null;snapshot=null;publicImage=null;fileShareFailed=false;bundle=null;
       for(const c of copies.values())c.reset();
-      if(ui){ui.capture=null;ui.surface.replaceChildren();ui.coverEmpty.hidden=false;text(ui.coverEmpty,'正在更新你的封面…');status(serial===1?'请先点按“生成入口链接”。':'内容已更新，请重新生成入口链接并重新导出卡片文件。')}
+      if(ui){ui.capture=null;ui.surface.replaceChildren();ui.coverEmpty.hidden=false;text(ui.coverEmpty,'正在更新你的封面…');status(serial===1?'请先点按“生成”，准备分享链接。':'内容已更新，请重新生成分享链接。')}
       scheduleCapture();
     }
     syncHostShare(next);
@@ -2131,17 +1982,17 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
   function registerCopy(button){if(button&&!isGenerateButton(button)&&!copies.has(button)&&(button instanceof HTMLButtonElement||button instanceof HTMLInputElement))copies.set(button,new CopyButton(button))}
   function updateActions(){
     if(dead)return;syncTemplateUndo();syncNativeGenerate();if(!ui)return;
-    const ready=readyBundle(),canShare=typeof navigator.share==='function',hint='请先点按“生成入口链接”。';
-    const value=ready?.url||'';if(ui.link.value!==value)ui.link.value=value;ui.link.placeholder='请先生成入口链接';
+    const ready=readyBundle(),canShare=typeof navigator.share==='function',hint='请先点按“生成”，准备分享链接。';
+    const value=ready?.url||'';if(ui.link.value!==value)ui.link.value=value;ui.link.placeholder='请先生成分享链接';
     let domain=location.host||'专属贺卡';try{if(ready)domain=new URL(ready.url).host||domain}catch{}text(ui.domain,domain);
     ui.refresh.disabled=!!capturePromise;text(ui.refresh,capturePromise?'正在更新封面…':'刷新封面');
     ui.publish.hidden=true;ui.publish.disabled=true;
-    ui.share.hidden=!canShare;ui.share.disabled=!ready||shareBusy;text(ui.shareLabel,'分享入口链接');
+    ui.share.hidden=!canShare;ui.share.disabled=!ready||shareBusy;text(ui.shareLabel,'分享链接');
     ui.share.title=ready?'使用系统分享':hint;
     ui.linkShare.hidden=true;ui.linkShare.disabled=true;
     ui.save.disabled=false;
     for(const c of copies.values()){
-      c.button.disabled=!ready||copyBusy;c.button.title=ready?'复制入口链接（不含卡片内容）':hint;
+      c.button.disabled=!ready||copyBusy;c.button.title=ready?'复制这张贺卡的分享链接':hint;
       attr(c.button,'aria-busy',copyBusy?'true':null);
     }
   }
@@ -2151,19 +2002,19 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     try{success=document.execCommand('copy')}catch{}input.remove();if(active instanceof HTMLElement&&active.isConnected)active.focus({preventScroll:true});if(selection)try{selection.removeAllRanges();for(const r of ranges)selection.addRange(r)}catch{}return success;
   }
   async function copyLink(button,event){
-    flush();const item=readyBundle();if(!item){status('请先点按“生成入口链接”。');return}if(copyBusy)return;copyBusy=true;updateActions();ripple(button,event);let success=false;
+    flush();const item=readyBundle();if(!item){status('请先点按“生成”，准备分享链接。');return}if(copyBusy)return;copyBusy=true;updateActions();ripple(button,event);let success=false;
     try{if(isSecureContext&&navigator.clipboard?.writeText){try{await navigator.clipboard.writeText(item.url);success=true}catch{}}if(!success&&!dead)success=legacyCopy(item.url);if(dead)return;
       if(item.revision!==revision){status(success?'刚才的链接已复制。当前内容已有更新，可再次复制。':'内容已更新，请再次复制。');return}
       for(const c of copies.values())c.feedback(success,event);
-      if(success)status('入口链接已复制。完整卡片请同时发送卡片文件。');else{ui.link.focus({preventScroll:true});ui.link.select();ui.link.setSelectionRange(0,item.url.length);status('已选中链接，请使用系统“复制”或 Ctrl / ⌘ C。')}
+      if(success)status('链接已复制，可以发送给对方了。');else{ui.link.focus({preventScroll:true});ui.link.select();ui.link.setSelectionRange(0,item.url.length);status('已选中链接，请使用系统“复制”或 Ctrl / ⌘ C。')}
     }finally{copyBusy=false;if(!dead)updateActions()}
   }
   function shareCard(event,linkOnly=false){
-    flush();const item=readyBundle();if(!item){status('请先点按“生成入口链接”。');return}
+    flush();const item=readyBundle();if(!item){status('请先点按“生成”，准备分享链接。');return}
     if(shareBusy||typeof navigator.share!=='function')return;
     shareBusy=true;updateActions();ripple(linkOnly?ui.linkShare:ui.share,event);
     let operation;try{operation=navigator.share({url:item.url})}catch(error){operation=Promise.reject(error)}
-    Promise.resolve(operation).then(()=>{if(!dead&&item.revision===revision)status('已交给系统分享。完整卡片请同时发送卡片文件。')}).catch(error=>{
+    Promise.resolve(operation).then(()=>{if(!dead&&item.revision===revision)status('已交给系统分享。')}).catch(error=>{
       if(dead||item.revision!==revision)return;
       status(error?.name==='AbortError'?'已取消分享，仍可随时复制链接。':'分享暂未完成，可以复制链接后发送。');
     }).finally(()=>{shareBusy=false;if(!dead)updateActions()});
@@ -2172,21 +2023,19 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     flush();let item=snapshot;if(!item||item.revision!==revision||coverDirty){try{item=await ensureSnapshot()}catch(e){return}}if(!item||item.revision!==revision)return;const url=URL.createObjectURL(item.blob);objectURLs.add(url);const a=E('a');a.dataset.pvOwned='';a.href=url;a.download='专属贺卡-封面.png';a.hidden=true;document.body.append(a);a.click();a.remove();setTimeout(()=>{URL.revokeObjectURL(url);objectURLs.delete(url)},30000);status('封面已准备下载。');
   }
   function acceptResult(result){
-    for(const flushWrites of [...hostWriteFlushers])flushWrites();
     if(!result||result.revision!==revision||!current)return false;
-    if(!hostGeneration||result.generationId!==hostGeneration.id||hostGeneration.fingerprint!==current.fingerprint||hostGeneration.revision!==revision||hostLastWriteSerial<=hostGeneration.writeSerial||!hostLastWriteEffective||!writeKindOK()||!writeMatchesSource(findSource())||hostLastWriteURL!==sourceURL(findSource()))return false;
-    const url=canonicalEntryURL(sourceURL(findSource()));
-    const themeOK=(()=>{try{const ts=new URL(url).searchParams.getAll('theme'),pt=document.getElementById('public-theme'),ti=document.getElementById('theme-input');return !!pt&&(pt.checked?!!ti&&ts.length===1&&ts[0]===ti.value:ts.length===0);}catch{return false}})();
-    if(!url||!themeOK||httpURL(result.url)!==url)return false;
+    const url=nativeSnapshotURL(sourceURL(findSource()),current.protection.required);
+    if(!url||httpURL(result.url)!==url)return false;
     hostShare={url,fingerprint:current.fingerprint};hostGeneration=null;
     observedHostURL=sourceURL(findSource());hostShareSeen=true;hostShareWrite=false;
     bundle=makeHostBundle(url);
-    const imageURL=httpURL(result.imageURL);
-    if(imageURL){publicImage={revision,url:imageURL};bundle=Object.freeze({...bundle,imageURL})}
+    const imageURL=bundle.protected?'':httpURL(result.imageURL);
+    if(bundle.protected)publicImage=null;
+    else if(imageURL){publicImage={revision,url:imageURL};bundle=Object.freeze({...bundle,imageURL})}
     updateActions();updateMetadata();return true;
   }
   async function publishPublicPreview(){
-    flush();status(readyBundle()?'复制入口链接或使用系统分享，并同时发送卡片文件，即可送达完整卡片。':'请先点按“生成入口链接”。');
+    flush();status(readyBundle()?'复制链接或使用系统分享，即可发送这张贺卡。':'请先点按“生成”，准备分享链接。');
   }
   const metaSaved=[],metaCreated=new Set(),metaNodes=new Map();
   const baseMeta=new Map([['og:type','property'],['og:title','property'],['og:description','property'],['og:url','property'],['twitter:card','name'],['twitter:title','name'],['twitter:description','name']]);
@@ -2197,9 +2046,9 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
   function setMeta(name,value){let n=metaNodes.get(name);if(value==null||value===''){n?.remove();return}if(!n){n=E('meta');n.setAttribute(baseMeta.get(name)||(name.startsWith('twitter:')?'name':'property'),name);metaNodes.set(name,n);metaCreated.add(n)}if(!n.isConnected)document.head.append(n);attr(n,'content',value)}
   function updateMetadata(){
     if(!current)return;
-    const ready=readyBundle();
-    const title=current.title,description=current.message.slice(0,1000);
-    const image=publicImage?.revision===revision?publicImage.url:'';
+    const ready=readyBundle(),locked=current.protection.required||ready?.protected||encryptedSnapshot(sourceURL(findSource()));
+    const title=locked?'专属贺卡':current.title,description=locked?'输入 PIN 后查看贺卡。':current.message.slice(0,1000);
+    const image=!locked&&publicImage?.revision===revision?publicImage.url:'';
     setMeta('og:type','website');setMeta('og:title',title);setMeta('og:description',description);setMeta('og:url',ready?.url||null);
     setMeta('twitter:card',image?'summary_large_image':'summary');setMeta('twitter:title',title);setMeta('twitter:description',description);
     const keep=new Map(image?[['og:image',image],['og:image:type','image/png'],['og:image:width','1200'],['og:image:height','630'],['og:image:alt',title],['twitter:image',image],['twitter:image:alt',title]]:[]);
@@ -2208,16 +2057,17 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
   function setPublicCoverURL(value,rev){
     flush();
     if(!value){publicImage=null;if(bundle)bundle=Object.freeze({...bundle,imageURL:''});updateMetadata();return true}
+    if(current?.protection.required||encryptedSnapshot(sourceURL(findSource())))return false;
     const url=httpURL(value);if(rev!==revision||!url)return false;
     publicImage={revision:rev,url};if(bundle)bundle=Object.freeze({...bundle,imageURL:url});updateMetadata();return true;
   }
   function createPanel(){
-    const panel=E('section','pv-ui pv-share pv-panel');panel.dataset.pvOwned='';panel.setAttribute('aria-labelledby','pv-share-title');const heading=E('h3','pv-title','把心意，带给对方');heading.id='pv-share-title';panel.append(heading,E('p','pv-description','先生成入口链接，再复制或使用系统分享；入口链接不含卡片内容，完整卡片请导出卡片文件一起发送。封面可以单独保存。'));
+    const panel=E('section','pv-ui pv-share pv-panel');panel.dataset.pvOwned='';panel.setAttribute('aria-labelledby','pv-share-title');const heading=E('h3','pv-title','把心意，带给对方');heading.id='pv-share-title';panel.append(heading,E('p','pv-description','先生成分享链接，再复制或使用系统分享。封面可以单独保存。'));
     const card=E('div','pv-share-card'),figure=E('div','pv-cover-viewport');figure.setAttribute('role','img');const surface=E('div','pv-cover-surface');surface.setAttribute('inert','');surface.setAttribute('aria-hidden','true');const coverEmpty=E('span','pv-cover-empty','正在准备你的封面…');figure.append(surface,coverEmpty);
     const info=E('div','pv-share-info'),domain=E('span','pv-domain'),cardTitle=E('p','pv-card-title'),description=E('div','pv-card-description');info.append(domain,cardTitle,description);card.append(figure,info);
-    const box=E('div','pv-linkbox'),link=E('input','pv-url');link.type='text';link.readOnly=true;link.spellcheck=false;link.autocomplete='off';link.setAttribute('aria-label','当前贺卡的入口链接（不含卡片内容）');box.append(icon('link'),link);
+    const box=E('div','pv-linkbox'),link=E('input','pv-url');link.type='text';link.readOnly=true;link.spellcheck=false;link.autocomplete='off';link.setAttribute('aria-label','当前贺卡的分享链接');box.append(icon('link'),link);
     const actions=E('div','pv-actions');function button(label,name){const b=E('button','pv-action');b.type='button';if(name)b.append(icon(name));const span=E('span','',label);b.append(span);actions.append(b);return [b,span]}
-    const [copy]=button('复制链接'),[share,shareLabel]=button('分享入口链接','share'),[linkShare]=button('仅分享入口链接','link'),[save]=button('保存封面','download'),[refresh]=button('刷新封面'),[publish]=button('公开预览（可选）');copy.disabled=share.disabled=save.disabled=publish.disabled=true;linkShare.hidden=true;
+    const [copy]=button('复制链接'),[share,shareLabel]=button('分享链接','share'),[linkShare]=button('仅分享链接','link'),[save]=button('保存封面','download'),[refresh]=button('刷新封面'),[publish]=button('公开预览（可选）');copy.disabled=share.disabled=save.disabled=publish.disabled=true;linkShare.hidden=true;
     const live=E('p','pv-status');live.id='pv-share-status';live.setAttribute('role','status');live.setAttribute('aria-live','polite');live.setAttribute('aria-atomic','true');panel.append(card,box,actions,live);
     ui={root:panel,figure,surface,coverEmpty,domain,cardTitle,description,link,copy,share,shareLabel,linkShare,save,refresh,publish,status:live,capture:null,parent:null};registerCopy(copy);
     listen(share,'click',e=>shareCard(e));listen(linkShare,'click',e=>shareCard(e,true));listen(save,'click',downloadCover);listen(publish,'click',publishPublicPreview);
@@ -2294,7 +2144,7 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
       if(b.id==='copy'||copies.has(b)){registerCopy(b);e.preventDefault();e.stopImmediatePropagation();copyLink(b,e);return}
       if(isQRButton(b)){
         flush();
-        if(!readyBundle()){e.preventDefault();e.stopImmediatePropagation();status('请先点按“生成入口链接”，再查看二维码。');return}
+        if(!readyBundle()){e.preventDefault();e.stopImmediatePropagation();status('请先点按“生成”，再查看二维码。');return}
         beginNativeAction('qr');return;
       }
       if(isNativeShareButton(b)){
@@ -2320,16 +2170,15 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
     if(media.addEventListener)listen(media,'change',emitMotion);else{media.addListener(emitMotion);clean.push(()=>media.removeListener(emitMotion))}
     listen(document,'animationstart',()=>{if(!allowed())for(const a of document.getAnimations?.()||[])if(a.playState==='running'){pausedAnimations.add(a);try{a.pause()}catch{}}},true);
     listen(document,'play',e=>{if(!allowed()&&e.target instanceof HTMLMediaElement&&!owned(e.target)){pausedMedia.add(e.target);e.target.pause()}},true);
-    listen(window,'resize',()=>{fitCover();if(!snapshot)scheduleCapture()},{passive:true});listen(window,'pageshow',refresh);listen(window,'popstate',()=>{hostGeneration=null;hostShare=null;bundle=null;refresh()});
-    listen(window,'hashchange',()=>{hostGeneration=null;hostShare=null;bundle=null;refresh()});
-    listen(document,'change',e=>{if(e.target?.type==='file')hostGeneration=null},true);
+    listen(window,'resize',()=>{fitCover();if(!snapshot)scheduleCapture()},{passive:true});listen(window,'pageshow',refresh);listen(window,'popstate',refresh);
+    listen(window,'hashchange',()=>{restoreIncoming();refresh()});
     listen(document,'preview-ui:refresh',refresh);listen(document,'preview-ui:rendered',e=>notifyRendered(e.detail));listen(document,'preview-ui:share-ready',e=>{flush();acceptResult(e.detail)});
     bodyObserver=new MutationObserver(records=>{
       const unhealthy=[...pickers.values()].some(p=>!p.source.isConnected||!p.root.isConnected||p.anchor().nextElementSibling!==p.root);
       const structural=records.some(r=>!owned(r.target)&&(r.type==='attributes'||[...r.addedNodes,...r.removedNodes].some(n=>n instanceof Element&&!owned(n)&&(n.matches('input,textarea,select,[contenteditable="true"],#stage,#copy')||n.querySelector('input,textarea,select,[contenteditable="true"],#stage,#copy')))));
       if(unhealthy||structural||!ui?.root.isConnected){scanDirty=true;schedule()}
     });bodyObserver.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['disabled','required','multiple','aria-describedby','aria-errormessage','aria-invalid','data-preview-revision']});
-    scan();emitMotion();restoring=false;configure(adapter);flush();startPoll();staticPaint();
+    scan();emitMotion();await restoreIncoming();if(dead)return;restoring=false;configure(adapter);flush();startPoll();staticPaint();
   }
   function destroy(){
     if(dead)return;dead=true;nativePaintAction=null;nativeCAF(frame);nativeCAF(pulseFrame);clearTimeout(poll);clearTimeout(captureTimer);cancelTemplate();captureController?.abort();publishController?.abort();try{unsubscribe?.()}catch{}librarySerial++;
@@ -2355,6 +2204,74 @@ html[data-pv-motion='paused'] .pv-ripple{display:none!important}
   });
   if(document.readyState==='loading')listen(document,'DOMContentLoaded',boot,{once:true});else boot();
 })();
+</script>
+<script id="preview-ui-server" type="text/plain">
+/* 可选 Cloudflare Worker 模块。绑定 R2：PREVIEW_CARDS；路由：/__preview/share*。 */
+const PREFIX='/__preview/share';
+const MAX_BODY=6*1024*1024;
+function escapeHTML(v){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function json(data,status=200){return new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}})}
+async function limitedJSON(request){
+  if(Number(request.headers.get('Content-Length')||0)>MAX_BODY)throw new Error('body-too-large');if(!request.body)throw new Error('body-empty');
+  const reader=request.body.getReader(),chunks=[];let size=0;
+  for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>MAX_BODY){await reader.cancel();throw new Error('body-too-large')}chunks.push(value)}
+  const all=new Uint8Array(size);let offset=0;for(const chunk of chunks){all.set(chunk,offset);offset+=chunk.length}return JSON.parse(new TextDecoder().decode(all));
+}
+function pngBytes(data){
+  if(typeof data!=='string'||!/^data:image\/png;base64,/i.test(data))throw new Error('png-required');
+  const binary=atob(data.slice(data.indexOf(',')+1));if(binary.length>4*1024*1024||binary.length<33)throw new Error('png-size');
+  const bytes=Uint8Array.from(binary,c=>c.charCodeAt(0)),signature=[137,80,78,71,13,10,26,10];
+  if(signature.some((v,i)=>bytes[i]!==v)||String.fromCharCode(...bytes.slice(12,16))!=='IHDR')throw new Error('png-header');
+  const view=new DataView(bytes.buffer);if(view.getUint32(16)!==1200||view.getUint32(20)!==630)throw new Error('png-dimensions');return bytes;
+}
+async function digest(meta,bytes){
+  const encoded=new TextEncoder().encode(JSON.stringify(meta)),all=new Uint8Array(encoded.length+1+bytes.length);all.set(encoded);all[encoded.length]=0;all.set(bytes,encoded.length+1);
+  return [...new Uint8Array(await crypto.subtle.digest('SHA-256',all))].map(v=>v.toString(16).padStart(2,'0')).join('');
+}
+function htmlFor(card,origin,id){
+  const url=origin+PREFIX+'/'+id,image=url+'/cover.png',nonce=crypto.randomUUID(),title=escapeHTML(card.title),description=escapeHTML(card.description),target=escapeHTML(card.target);
+  const html=`<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>${title}</title><meta name='description' content='${description}'><meta property='og:type' content='website'><meta property='og:title' content='${title}'><meta property='og:description' content='${description}'><meta property='og:url' content='${escapeHTML(url)}'><meta property='og:image' content='${escapeHTML(image)}'><meta property='og:image:type' content='image/png'><meta property='og:image:width' content='1200'><meta property='og:image:height' content='630'><meta property='og:image:alt' content='${title}'><meta name='twitter:card' content='summary_large_image'><meta name='twitter:title' content='${title}'><meta name='twitter:description' content='${description}'><meta name='twitter:image' content='${escapeHTML(image)}'><meta name='twitter:image:alt' content='${title}'><link rel='canonical' href='${escapeHTML(url)}'><style nonce='${nonce}'>:root{color-scheme:light dark;font-family:-apple-system,BlinkMacSystemFont,'Helvetica Neue','PingFang SC',sans-serif}body{margin:0;padding:1rem;background:Canvas;color:CanvasText}main{max-width:48rem;margin:2rem auto}img{display:block;width:100%;height:auto;border-radius:1rem}h1,p{overflow-wrap:anywhere}p{white-space:pre-wrap;line-height:1.7}a{display:inline-block;min-height:44px;box-sizing:border-box;padding:.75rem 1rem;border:1px solid currentColor;border-radius:.75rem;color:inherit}a:focus-visible{outline:3px solid Highlight;outline-offset:3px}</style></head><body><main><img src='${escapeHTML(image)}' width='1200' height='630' alt='${title}'><h1>${title}</h1><p>${description}</p><a href='${target}'>打开贺卡</a></main><style id="seg9-css">
+.jy-nav{-webkit-backdrop-filter:blur(4px) saturate(1.1)!important;backdrop-filter:blur(4px) saturate(1.1)!important}
+.pv-choice,.pv-template,.pv-ritual,.pv-theme{transition-property:transform,opacity!important}
+.pv-picker,.pv-ritual-grid,.pv-template-grid,.q-chips{scroll-snap-type:x proximity!important;overscroll-behavior:contain}
+.pv-panel{content-visibility:auto;contain-intrinsic-size:auto 800px}
+.pv-panel{contain:layout style}
+canvas{max-width:100%}
+</style>
+
+
+</body></html>`;
+  return {html,nonce};
+}
+export default{
+  async fetch(request,env){
+    const u=new URL(request.url),path=u.pathname.replace(/\/$/,'');
+    if(path!==PREFIX&&!path.startsWith(PREFIX+'/'))return env.APP?env.APP.fetch(request):new Response('Not found',{status:404});
+    if(!env.PREVIEW_CARDS)return json({error:'storage-unavailable'},503);
+    if(path===PREFIX&&request.method==='POST'){
+      if(request.headers.get('Origin')!==u.origin)return json({error:'origin'},403);
+      const site=request.headers.get('Sec-Fetch-Site');if(site&&site!=='same-origin'&&site!=='none')return json({error:'origin'},403);
+      if(!/^application\/json(?:;|$)/i.test(request.headers.get('Content-Type')||''))return json({error:'content-type'},415);
+      if(env.PREVIEW_AUTHORIZE){const auth=await env.PREVIEW_AUTHORIZE.fetch(new Request(new URL('/__preview/authorize',u.origin),{method:'POST',headers:{Cookie:request.headers.get('Cookie')||'',Authorization:request.headers.get('Authorization')||'',Origin:u.origin}}));if(!auth.ok)return json({error:'unauthorized'},auth.status===401?401:403)}
+      try{
+        const body=await limitedJSON(request);
+        if(typeof body.revision!=='string'||body.revision.length<1||body.revision.length>240)throw new Error('revision');
+        if(typeof body.title!=='string'||body.title.length>2000||typeof body.description!=='string'||body.description.length>20000)throw new Error('text');
+        const target=new URL(body.target);if(!/^https?:$/.test(target.protocol)||target.origin!==u.origin||target.username||target.password)throw new Error('target');if(target.pathname===PREFIX||target.pathname.startsWith(PREFIX+'/'))throw new Error('recursive-target');if(!/^#d=[^#&\s]+$/.test(target.hash)||/\.p\./.test(target.hash))throw new Error('target');
+        const bytes=pngBytes(body.image),card={revision:body.revision,title:body.title,description:body.description,target:target.href},id=await digest(card,bytes),key='cards/'+id;
+        await env.PREVIEW_CARDS.put(key+'/cover.png',bytes,{httpMetadata:{contentType:'image/png',cacheControl:'public, max-age=31536000, immutable'}});
+        await env.PREVIEW_CARDS.put(key+'/card.json',JSON.stringify(card),{httpMetadata:{contentType:'application/json'}});
+        return json({revision:body.revision,url:u.origin+PREFIX+'/'+id,imageURL:u.origin+PREFIX+'/'+id+'/cover.png'});
+      }catch(error){return json({error:error?.message==='body-too-large'?'body-too-large':'invalid-card'},error?.message==='body-too-large'?413:400)}
+    }
+    if(!['GET','HEAD'].includes(request.method))return new Response('Method not allowed',{status:405,headers:{Allow:'GET, HEAD, POST'}});
+    const match=/^\/([a-f0-9]{64})(\/cover\.png)?$/.exec(path.slice(PREFIX.length));if(!match)return new Response('Not found',{status:404});
+    const id=match[1],key='cards/'+id,record=await env.PREVIEW_CARDS.get(key+'/card.json');if(!record)return new Response('Not found',{status:404});
+    if(match[2]){const image=await env.PREVIEW_CARDS.get(key+'/cover.png');if(!image)return new Response('Not found',{status:404});return new Response(request.method==='HEAD'?null:image.body,{headers:{'Content-Type':'image/png','Content-Length':String(image.size),'Cache-Control':'public, max-age=31536000, immutable','ETag':image.httpEtag,'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox"}})}
+    const page=htmlFor(await record.json(),u.origin,id);
+    return new Response(request.method==='HEAD'?null:page.html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'public, max-age=31536000, immutable','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'none'; img-src 'self'; style-src 'nonce-"+page.nonce+"'; base-uri 'none'; frame-ancestors 'none'"}});
+  }
+};
 </script>
 <style id="journey-ui-css">
 :root{--jy-spring:cubic-bezier(.34,1.56,.64,1);--jy-glow:rgba(142,142,147,.24)}
@@ -2850,7 +2767,7 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
   theme:{system:matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light',scopes:q(S).map(e=>({node:describe(e),scheme:getComputedStyle(e).getPropertyValue('--iu-scheme').trim()})),matrix:'待实测系统浅/深与显式浅/深四种组合'},
   contrast:q('#to-input,#from-input,#body-input,#generate,#copy,.card-title,.card-text,.card-signature,.foil-text,.scratch-message,.pv-choice').filter(inside).map(e=>{const r=contrast(e);return{node:describe(e),ratio:r===null?null:Number(r.toFixed(2)),status:r===null?'pending':r>=7?'pass':'fail'};}),
   motion:{reduced:media.matches,active:animations().filter(a=>a.playState==='running'||a.pending).length,adapters:hooks.size,error:motionError,scriptEntrances:'待核对宿主rAF、canvas、滑动惯性及完成事件；适配器须只完成正在运行的动画'},
-  regression:{baseline:34,current:validation||{status:'pending'},flows:'卡片文件导出导入、旧链只读、复制、QR、PNG、揭封、刮开和完成事件链均待宿主实测'}
+  regression:{baseline:34,current:validation||{status:'pending'},flows:'PIN、旧链、复制、QR、PNG、揭封、刮开和完成事件链均待宿主实测'}
  };}
  function activity(e){if(inside(e.target)){schedule();settle();}}
  for(const type of ['input','change','click','keydown','pointerup'])document.addEventListener(type,activity,{signal:abort.signal});
